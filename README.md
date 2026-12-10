@@ -15,6 +15,24 @@ npm start        # http://localhost:3000
 
 > Opening `index.html` directly (double-click) no longer works: the pages need the server.
 
+## Deploy to Railway
+1. On https://railway.com: **New Project → Deploy from GitHub repo** → choose this repository.
+2. Open the service → **Variables** → add `ADMIN_PASSWORD` (at least 8 characters). Optionally `ADMIN_EMAIL`.
+   The server will not start in production without it, so the admin account never uses the demo password.
+3. Right-click the service (or Command palette) → **Attach Volume**, mount path `/data`.
+   The database and uploaded files are stored on this volume, so they survive redeploys.
+   Without a volume, all data is lost on every deploy (the log shows a warning).
+4. **Settings → Networking → Generate Domain** to get a public `https://….up.railway.app` address.
+
+Railway reads `railway.json` (start command, health check at `/api/health`). Every push to `main` redeploys automatically.
+
+| Variable | Needed | Meaning |
+|---|---|---|
+| `ADMIN_PASSWORD` | yes, before first start | password for the admin account created on first start |
+| `ADMIN_EMAIL` | no | admin login email (default `admin@pu.ac.id`) |
+| `STORAGE_DIR` | no | folder for database + uploads; on Railway the volume path is used automatically |
+| `PORT` | no | set by Railway |
+
 ## Demo accounts
 - Admin: `admin@pu.ac.id` / `admin123` (set `ADMIN_EMAIL` / `ADMIN_PASSWORD` before the first start to change it)
 - Applicant: click Register on the login page.

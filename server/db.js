@@ -42,6 +42,12 @@ function seed() {
   tx(() => {
     const hasAdmin = db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get();
     if (!hasAdmin) {
+      if (config.ADMIN_PASSWORD.length < 8 && config.PRODUCTION) {
+        throw new Error(
+          'Set the ADMIN_PASSWORD environment variable (at least 8 characters) before the first start in production. ' +
+          'It is used to create the admin account.'
+        );
+      }
       db.prepare("INSERT INTO users (email, password_hash, role, name) VALUES (?, ?, 'admin', 'Admin')")
         .run(config.ADMIN_EMAIL, hashPassword(config.ADMIN_PASSWORD));
     }

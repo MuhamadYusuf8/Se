@@ -10,7 +10,7 @@
     "reset-db": "node --no-warnings=ExperimentalWarning server/reset.js"
   },
   "engines": {
-    "node": ">=22.5"
+    "node": "22.x"
   },
   "dependencies": {
     "express": "^5.1.0",

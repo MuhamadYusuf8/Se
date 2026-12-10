@@ -2,11 +2,12 @@
 const express = require('express');
 const multer = require('multer');
 const config = require('./config');
-require('./db'); // creates tables and demo data on first run
+const { db } = require('./db'); // creates tables and demo data on first run
 const { loadUser } = require('./auth');
 
 const app = express();
 app.disable('x-powered-by');
+if (config.TRUST_PROXY) app.set('trust proxy', config.TRUST_PROXY);
 
 // Basic security headers
 app.use((req, res, next) => {
@@ -25,6 +26,11 @@ const api = express.Router();
 api.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
+});
+// Used by Railway to check the app is up (also checks the database answers)
+api.get('/health', (req, res) => {
+  db.prepare('SELECT 1').get();
+  res.json({ ok: true });
 });
 api.use('/auth', require('./routes/auth'));
 api.use('/student', require('./routes/student'));
@@ -49,12 +55,28 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
-  app.listen(config.PORT, () => {
+  const server = app.listen(config.PORT, () => {
     console.log(`PU Admission running at http://localhost:${config.PORT}`);
+    console.log(`Database: ${config.DB_FILE}`);
+    console.log(`Uploads:  ${config.UPLOAD_DIR}`);
+    if (config.ON_RAILWAY && !config.STORAGE_DIR) {
+      console.warn('WARNING: no Railway volume attached. Data and uploads will be LOST on every redeploy.');
+    }
     if (config.ADMIN_PASSWORD === 'admin123') {
       console.log('Note: default admin password in use. Set ADMIN_PASSWORD before the first run for real use.');
     }
   });
+
+  // Railway stops the old container with SIGTERM on each deploy: finish requests and close the database cleanly.
+  const shutdown = () => {
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 module.exports = app;
