@@ -1,0 +1,69 @@
+# President University – New Student Admission System
+Web app with a **Node.js + Express** backend and a **SQLite** database.
+The frontend (HTML/CSS/JS) is in `public/` and talks to the backend through a JSON API at `/api`.
+
+## Requirements
+- Node.js **22.5 or newer** (SQLite is built into Node, no database server to install)
+
+## Run
+```
+npm install      # once
+npm start        # http://localhost:3000
+```
+`npm run dev` restarts automatically when you edit server files.
+`npm run reset-db` deletes the database and uploaded files (stop the server first); the next start creates fresh demo data.
+
+> Opening `index.html` directly (double-click) no longer works: the pages need the server.
+
+## Demo accounts
+- Admin: `admin@pu.ac.id` / `admin123` (set `ADMIN_EMAIL` / `ADMIN_PASSWORD` before the first start to change it)
+- Applicant: click Register on the login page.
+
+## Flow
+Register → Login → Profile → Major → Upload documents → Submit → (Admin) Verify or Request revision → Pay → (Admin) Approve/Reject → Enroll class → (Admin) Verify enrollment.
+
+## Structure
+```
+public/              frontend (index.html, applicant.html, admin.html, css/, js/)
+server/
+  server.js          entry point: API + static files + error handling
+  config.js          settings (port, paths, document types, payment methods)
+  schema.sql         database tables
+  db.js              opens SQLite, creates tables, seeds demo data
+  security.js        password hashing (scrypt) and session tokens
+  auth.js            login sessions (httpOnly cookie), role checks, login rate limit
+  uploads.js         file upload rules (PDF/JPG/PNG, max 5 MB, content check)
+  routes/auth.js     /api/auth/*
+  routes/student.js  /api/student/*
+  routes/admin.js    /api/admin/*
+  routes/documents.js /api/documents/:id (download)
+  reset.js           npm run reset-db
+data/pu.db           the database (created on first start)
+uploads/             uploaded files (created on first start)
+```
+
+## Database tables
+`users`, `sessions`, `majors`, `lecturers`, `schedules`, `applications`, `documents`, `payments`, `enrollments` — see `server/schema.sql`.
+
+## API
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| POST | /api/auth/register | anyone | create applicant account |
+| POST | /api/auth/login, /api/auth/logout | anyone | start / end session |
+| GET | /api/auth/me | anyone | current user or null |
+| GET | /api/student | student | whole dashboard state |
+| PUT | /api/student/profile | student | name, phone, address |
+| PUT | /api/student/major | student | choose major (locked after submit, quota enforced) |
+| POST | /api/student/documents/:type | student | upload `file` (id_card, hs_certificate, report_card, photo) |
+| POST | /api/student/submit | student | send documents for verification |
+| POST | /api/student/pay | student | pay invoice |
+| POST | /api/student/enrollments | student | enroll in a class |
+| GET | /api/documents/:id | owner or admin | download a document |
+| GET | /api/admin/admissions, payments, enrollments, majors | admin | lists |
+| POST | /api/admin/admissions/:id/verify, /revise | admin | verify (creates invoice) or send back |
+| POST | /api/admin/payments/:id/status | admin | approved / rejected |
+| POST | /api/admin/enrollments/:id/status | admin | confirmed / rejected |
+| POST, DELETE | /api/admin/majors[/:id] | admin | add / delete major |
+
+## Not yet included
+Lecturer & schedule management screens, real payment gateway, email notifications, HTTPS setup for deployment.

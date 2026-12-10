@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>President University – New Student Admission</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="css/style.css"></head>
+<body><div class="auth"><section class="side"><div class="lg" id="lg" style="font-size:18px"></div>
+<div class="col" style="gap:20px"><h1>Start your journey at President University.</h1><div style="color:#C9D5F2;font-size:17px;max-width:460px">Register, choose your major, upload your documents and complete payment, all in one place.</div>
+<div class="col" style="gap:10px;font-weight:600"><div>1&nbsp; Create account &amp; fill profile</div><div>2&nbsp; Select major &amp; upload documents</div><div>3&nbsp; Pay &amp; get verified</div><div>4&nbsp; Enroll in your classes</div></div></div>
+<div style="color:#9FB0DD;font-size:13px">Admission Batch 2026</div></section>
+<section class="form"><div class="c col" style="width:min(440px,100%);padding:36px">
+<div class="tabs"><button id="tl" class="on" onclick="mode('l')">Login</button><button id="tr" onclick="mode('r')">Register</button></div>
+<div><h2 id="ti">Welcome back</h2><div class="mu" id="su">Login to continue your application.</div></div>
+<div id="msg" class="al er" hidden role="alert"></div>
+<div id="nm" hidden><label for="n">Full name</label><input id="n" autocomplete="name"></div>
+<div><label for="e">Email</label><input id="e" type="email" autocomplete="email"></div>
+<div><label for="p">Password</label><input id="p" type="password" autocomplete="current-password"></div>
+<button class="b p" id="go" onclick="submitForm()">Login</button>
+<div class="mu" style="font-size:13px">Admin demo: admin@pu.ac.id / admin123</div></div></section></div>
+<script src="js/app.js"></script><script>
+if(!OFFLINE){
+$('#lg').innerHTML=LOGO+'<div>President University<small>New Student Admission</small></div>';
+// Already logged in? Go straight to the dashboard.
+api('/auth/me').then(({user})=>{if(user)location.href=user.role=='admin'?'admin.html':'applicant.html'}).catch(()=>{});
+document.addEventListener('keydown',e=>{if(e.key=='Enter')submitForm()});
+}
+let M='l',busy=false;
+function mode(m){M=m;$('#tl').className=m=='l'?'on':'';$('#tr').className=m=='r'?'on':'';$('#nm').hidden=m=='l';
+ $('#ti').textContent=m=='l'?'Welcome back':'Create your account';$('#su').textContent=m=='l'?'Login to continue your application.':'Register to start your admission.';
+ $('#go').textContent=m=='l'?'Login':'Register account';$('#msg').hidden=true}
+function err(t,ok){const x=$('#msg');x.className='al '+(ok?'ok':'er');x.textContent=t;x.hidden=false}
+async function submitForm(){if(busy)return;const email=$('#e').value.trim().toLowerCase(),pw=$('#p').value;
+ if(!email||!pw)return err('Please fill in email and password.');
+ busy=true;$('#go').disabled=true;
+ try{
+  if(M=='r'){const name=$('#n').value.trim();if(!name)return err('Please enter your full name.');
+   if(pw.length<6)return err('Password must be at least 6 characters.');
+   await api('/auth/register',{method:'POST',body:{name,email,password:pw}});
+   mode('l');$('#e').value=email;$('#p').value='';return err('Account created. Please login with your new password.',true)}
+  const {user}=await api('/auth/login',{method:'POST',body:{email,password:pw}});
+  location.href=user.role=='admin'?'admin.html':'applicant.html'
+ }catch(e){err(e.message)}
+ finally{busy=false;$('#go').disabled=false}}
+</script></body></html>

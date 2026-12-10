@@ -1,0 +1,206 @@
+// /api/student - everything an applicant can see and do
+const express = require('express');
+const { db, tx, majorSeatsUsed, classSeatsTaken } = require('../db');
+const config = require('../config');
+const { fail, str, id } = require('../http');
+const { requireRole } = require('../auth');
+const { upload, looksValid, removeFile } = require('../uploads');
+
+const router = express.Router();
+router.use(requireRole('student'));
+
+const PHONE_RE = /^[0-9+\-\s()]{6,20}$/;
+const editable = (app) => app.status === 'draft' || app.status === 'revision';
+
+function getApp(userId) {
+  const app = db.prepare('SELECT * FROM applications WHERE user_id = ?').get(userId);
+  if (!app) fail(404, 'Application not found.');
+  return app;
+}
+
+function touch(appId) {
+  db.prepare("UPDATE applications SET updated_at = datetime('now') WHERE id = ?").run(appId);
+}
+
+// Full state for the applicant dashboard in one call
+router.get('/', (req, res) => {
+  const uid = req.user.id;
+  const app = getApp(uid);
+
+  const docs = db.prepare('SELECT id, doc_type, original_name, size FROM documents WHERE application_id = ?').all(app.id);
+  const payment = db
+    .prepare('SELECT invoice_no, amount, method, status, paid_at FROM payments WHERE application_id = ?')
+    .get(app.id) || null;
+  const majors = db
+    .prepare(
+      `SELECT m.id, m.code, m.name, m.faculty, m.quota, m.fee,
+              (SELECT COUNT(*) FROM applications a WHERE a.major_id = m.id AND a.user_id <> ?) AS used
+         FROM majors m ORDER BY m.id`
+    )
+    .all(uid);
+
+  let classes = [];
+  if (payment && payment.status === 'approved' && app.major_id) {
+    classes = db
+      .prepare(
+        `SELECT s.id, s.course, s.day, s.time, s.room, s.quota, l.name AS lecturer,
+                (SELECT COUNT(*) FROM enrollments e WHERE e.schedule_id = s.id AND e.status <> 'rejected') AS taken,
+                EXISTS (SELECT 1 FROM enrollments e
+                         WHERE e.schedule_id = s.id AND e.user_id = ? AND e.status <> 'rejected') AS mine
+           FROM schedules s JOIN lecturers l ON l.id = s.lecturer_id
+          WHERE s.major_id = ? ORDER BY s.id`
+      )
+      .all(uid, app.major_id)
+      .map((c) => ({ ...c, mine: !!c.mine }));
+  }
+
+  const enrollments = db
+    .prepare(
+      `SELECT e.id, e.status, e.created_at, s.course
+         FROM enrollments e JOIN schedules s ON s.id = e.schedule_id
+        WHERE e.user_id = ? ORDER BY e.id`
+    )
+    .all(uid);
+
+  res.json({
+    user: req.user,
+    application: {
+      code: app.code, batch: app.batch, phone: app.phone, address: app.address,
+      major_id: app.major_id, status: app.status, note: app.note,
+    },
+    documents: config.DOC_TYPES.map((t) => {
+      const d = docs.find((x) => x.doc_type === t.type);
+      return { ...t, file: d ? { id: d.id, name: d.original_name, size: d.size } : null };
+    }),
+    majors,
+    payment,
+    classes,
+    enrollments,
+    payMethods: config.PAY_METHODS,
+  });
+});
+
+router.put('/profile', (req, res) => {
+  const body = req.body || {};
+  const name = str(body.name, 100, 'Name');
+  const phone = str(body.phone, 20, 'Phone');
+  const address = str(body.address, 300, 'Address');
+  if (!name) fail(400, 'Please enter your full name.');
+  if (phone && !PHONE_RE.test(phone)) fail(400, 'Phone number may only contain digits, spaces, +, - and ( ).');
+
+  const app = getApp(req.user.id);
+  tx(() => {
+    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, req.user.id);
+    db.prepare("UPDATE applications SET phone = ?, address = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(phone, address, app.id);
+  });
+  res.json({ ok: true });
+});
+
+router.put('/major', (req, res) => {
+  const majorId = id((req.body || {}).majorId);
+  tx(() => {
+    const app = getApp(req.user.id);
+    if (!editable(app)) fail(409, 'Your major can no longer be changed after your documents are submitted.');
+    const major = db.prepare('SELECT * FROM majors WHERE id = ?').get(majorId);
+    if (!major) fail(404, 'Major not found.');
+    if (app.major_id !== majorId && majorSeatsUsed(majorId, req.user.id) >= major.quota) {
+      fail(409, 'This major is full.');
+    }
+    db.prepare("UPDATE applications SET major_id = ?, updated_at = datetime('now') WHERE id = ?").run(majorId, app.id);
+  });
+  res.json({ ok: true });
+});
+
+// Checks before the file is received, so nothing is stored for a request that will be refused
+function checkUploadAllowed(req, res, next) {
+  if (!config.DOC_TYPES.some((t) => t.type === req.params.type)) fail(404, 'Unknown document type.');
+  if (!editable(getApp(req.user.id))) fail(409, 'Documents can no longer be changed.');
+  next();
+}
+
+router.post('/documents/:type', checkUploadAllowed, upload.single('file'), (req, res) => {
+  const file = req.file;
+  if (!file) fail(400, 'Please choose a file to upload.');
+  if (!looksValid(file.path, file.mimetype)) {
+    removeFile(file.filename);
+    fail(400, 'The file content does not match its type. Please upload a real PDF, JPG or PNG.');
+  }
+
+  let oldFile = null;
+  try {
+    tx(() => {
+      const app = getApp(req.user.id);
+      if (!editable(app)) fail(409, 'Documents can no longer be changed.');
+      const old = db
+        .prepare('SELECT id, stored_name FROM documents WHERE application_id = ? AND doc_type = ?')
+        .get(app.id, req.params.type);
+      const originalName = file.originalname.slice(0, 200);
+      if (old) {
+        oldFile = old.stored_name;
+        db.prepare(
+          `UPDATE documents SET original_name = ?, stored_name = ?, mime = ?, size = ?, uploaded_at = datetime('now')
+            WHERE id = ?`
+        ).run(originalName, file.filename, file.mimetype, file.size, old.id);
+      } else {
+        db.prepare(
+          `INSERT INTO documents (application_id, doc_type, original_name, stored_name, mime, size)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).run(app.id, req.params.type, originalName, file.filename, file.mimetype, file.size);
+      }
+      touch(app.id);
+    });
+  } catch (err) {
+    removeFile(file.filename);
+    throw err;
+  }
+  removeFile(oldFile);
+  res.status(201).json({ ok: true });
+});
+
+router.post('/submit', (req, res) => {
+  tx(() => {
+    const app = getApp(req.user.id);
+    if (!editable(app)) fail(409, 'Your documents have already been submitted.');
+    if (!app.phone || !app.address) fail(400, 'Please complete your phone and address first.');
+    if (!app.major_id) fail(400, 'Please select a major first.');
+    const n = db.prepare('SELECT COUNT(DISTINCT doc_type) AS n FROM documents WHERE application_id = ?').get(app.id).n;
+    if (n < config.DOC_TYPES.length) fail(400, 'Please upload all documents first.');
+    db.prepare("UPDATE applications SET status = 'review', note = '', updated_at = datetime('now') WHERE id = ?")
+      .run(app.id);
+  });
+  res.json({ ok: true });
+});
+
+router.post('/pay', (req, res) => {
+  const method = str((req.body || {}).method, 50, 'Method');
+  if (!config.PAY_METHODS.includes(method)) fail(400, 'Please choose a valid payment method.');
+  tx(() => {
+    const app = getApp(req.user.id);
+    const p = db.prepare('SELECT id, status FROM payments WHERE application_id = ?').get(app.id);
+    if (!p) fail(409, 'Your invoice is not available yet.');
+    if (p.status !== 'pending' && p.status !== 'rejected') fail(409, 'This invoice has already been paid.');
+    db.prepare("UPDATE payments SET method = ?, status = 'paid', paid_at = date('now') WHERE id = ?").run(method, p.id);
+  });
+  res.json({ ok: true });
+});
+
+router.post('/enrollments', (req, res) => {
+  const scheduleId = id((req.body || {}).scheduleId);
+  tx(() => {
+    const app = getApp(req.user.id);
+    const p = db.prepare('SELECT status FROM payments WHERE application_id = ?').get(app.id);
+    if (!p || p.status !== 'approved') fail(403, 'Please complete your payment first.');
+    const s = db.prepare('SELECT id, major_id, quota FROM schedules WHERE id = ?').get(scheduleId);
+    if (!s || s.major_id !== app.major_id) fail(404, 'Class not found for your major.');
+    const already = db
+      .prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND schedule_id = ? AND status <> 'rejected'")
+      .get(req.user.id, scheduleId);
+    if (already) fail(409, 'You are already enrolled in this class.');
+    if (classSeatsTaken(scheduleId) >= s.quota) fail(409, 'Class is full.');
+    db.prepare('INSERT INTO enrollments (user_id, schedule_id) VALUES (?, ?)').run(req.user.id, scheduleId);
+  });
+  res.status(201).json({ ok: true });
+});
+
+module.exports = router;
