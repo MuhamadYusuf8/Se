@@ -171,4 +171,31 @@ router.delete('/majors/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Database export ----------
+const fs = require('fs');
+const exporter = require('../export');
+
+const fileStamp = () => new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+
+router.get('/database', (req, res) => {
+  const size = fs.existsSync(config.DB_FILE) ? fs.statSync(config.DB_FILE).size : 0;
+  res.json({ tables: exporter.rowCounts(), size, engine: 'SQLite' });
+});
+
+router.get('/database/export/:format', (req, res) => {
+  const name = `pu-admission-${fileStamp()}`;
+  if (req.params.format === 'mysql') {
+    res.attachment(`${name}-mysql.sql`).type('application/sql; charset=utf-8').send(exporter.mysqlDump());
+  } else if (req.params.format === 'sqlite') {
+    res.attachment(`${name}-sqlite.sql`).type('application/sql; charset=utf-8').send(exporter.sqliteDump());
+  } else if (req.params.format === 'db') {
+    const tmp = exporter.sqliteFileCopy();
+    res.download(tmp, `${name}.db`, { headers: { 'Content-Type': 'application/vnd.sqlite3' } }, () => {
+      fs.rm(tmp, { force: true }, () => {});
+    });
+  } else {
+    fail(404, 'Unknown export format.');
+  }
+});
+
 module.exports = router;

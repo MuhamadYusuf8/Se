@@ -1,7 +1,7 @@
 // Admin dashboard. Each tab loads its data from /api/admin/... and re-renders after every action.
 let U=null,D=null,tab='adm';
-const TABS=[['adm','Admissions'],['pay','Payments'],['enr','Enrollments'],['maj','Majors']];
-const URL_OF={adm:'admissions',pay:'payments',enr:'enrollments',maj:'majors'};
+const TABS=[['adm','Admissions'],['pay','Payments'],['enr','Enrollments'],['maj','Majors'],['db','Database']];
+const URL_OF={adm:'admissions',pay:'payments',enr:'enrollments',maj:'majors',db:'database'};
 const go=t=>{tab=t;load()};
 const load=act(async()=>{const t=tab,d=await api('/admin/'+URL_OF[t]);if(t===tab){D=d;draw()}});
 
@@ -13,7 +13,13 @@ function draw(){let h='';const t=TABS.find(x=>x[0]==tab)[1];
  if(tab=='enr')h=tbl(['Applicant','Class','Date','Status',''],D.rows.map(e=>[esc(e.name),esc(e.course),esc(e.created_at.slice(0,10)),tag(e.status),e.status=='pending'?`<button class="b p s" onclick="est(${e.id},'confirmed')">Verify</button> <button class="b d s" onclick="est(${e.id},'rejected')">Reject</button>`:'']));
  if(tab=='maj')h=`<div class="c g" style="align-items:flex-end"><div class="f1"><label for="mn">Major name</label><input id="mn" maxlength="100"></div><div class="f1"><label for="mf">Faculty</label><input id="mf" maxlength="100"></div><div style="width:120px"><label for="mq">Quota</label><input id="mq" type="number" min="0" value="40"></div><div style="width:160px"><label for="mfee">Fee (Rp)</label><input id="mfee" type="number" min="0" value="5000000"></div><button class="b p" onclick="addMaj()">Add major</button></div>`+
   tbl(['ID','Major','Faculty','Applicants / Quota','Fee',''],D.rows.map(m=>[esc(m.code),esc(m.name),esc(m.faculty),m.used+' / '+m.quota,rp(m.fee),m.used||m.classes?`<span class="mu" style="font-size:13px">In use</span>`:`<button class="b d s" onclick="delMaj(${m.id})">Delete</button>`]));
- layout('Admin',TABS,tab,'Manage '+t,'Verify, approve and manage admission data.',h,`<span class="mu">${esc(U.name)}</span>`)}
+ if(tab=='db'){const total=D.tables.reduce((n,x)=>n+(x.table=='sessions'?0:x.rows),0);
+  const dl=(f,title,desc,primary)=>`<div class="row f1" style="align-items:flex-start;flex-direction:column"><div><b>${title}</b><div class="mu" style="font-size:13px">${desc}</div></div><a class="b ${primary?'p':''} s" style="text-decoration:none" href="/api/admin/database/export/${f}" download>Download</a></div>`;
+  h=`<div class="c col"><h2>Download database</h2><div class="mu">Full export of every table: structure (CREATE TABLE) and all data (INSERT), like an export from phpMyAdmin or Supabase. Login sessions are left out.</div>
+  <div class="g">${dl('mysql','SQL – MySQL / MariaDB','For phpMyAdmin / XAMPP: open phpMyAdmin, create a database, then use the Import tab.',true)}${dl('sqlite','SQL – SQLite','Plain SQL text in the app\'s own SQLite format. Opens in any text editor or DB Browser for SQLite.')}${dl('db','SQLite database file (.db)','The database file itself. Open it with DB Browser for SQLite or the VS Code "SQLite Viewer" extension.')}</div></div>`+
+  `<div class="c col"><h2>Current contents</h2><div class="mu">Engine: ${esc(D.engine)} · ${total} rows · ${(D.size/1024).toFixed(0)} KB</div></div>`+
+  tbl(['Table','Rows'],D.tables.map(x=>[`<code>${esc(x.table)}</code>`,x.table=='sessions'?`${x.rows} <span class="mu" style="font-size:13px">(not exported)</span>`:x.rows]))}
+ layout('Admin',TABS,tab,tab=='db'?'Database':'Manage '+t,'Verify, approve and manage admission data.',h,`<span class="mu">${esc(U.name)}</span>`)}
 function tbl(h,rows){return `<div class="c" style="overflow:auto"><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(c=>`<td>${c}</td>`).join('')+'</tr>').join('')||`<tr><td colspan="${h.length}" class="mu">No data yet.</td></tr>`}</tbody></table></div>`}
 
 const post=(url,body)=>api(url,{method:'POST',body});

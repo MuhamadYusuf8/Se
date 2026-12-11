@@ -1,0 +1,121 @@
+-- MySQL / MariaDB version of server/schema.sql, used for the "MySQL (phpMyAdmin)" export.
+-- Same tables and column names as the SQLite database, so the exported data imports as-is.
+
+CREATE TABLE `users` (
+  `id`            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `email`         VARCHAR(200) NOT NULL,
+  `password_hash` VARCHAR(255) NOT NULL,
+  `role`          ENUM('student','admin') NOT NULL,
+  `name`          VARCHAR(100) NOT NULL,
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ux_users_email` (`email`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `sessions` (
+  `token`      CHAR(64)     NOT NULL,
+  `user_id`    INT UNSIGNED NOT NULL,
+  `expires_at` BIGINT       NOT NULL,
+  PRIMARY KEY (`token`),
+  KEY `ix_sessions_user` (`user_id`),
+  CONSTRAINT `fk_sessions_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `majors` (
+  `id`      INT UNSIGNED    NOT NULL AUTO_INCREMENT,
+  `code`    VARCHAR(20)     NOT NULL,
+  `name`    VARCHAR(100)    NOT NULL,
+  `faculty` VARCHAR(100)    NOT NULL,
+  `quota`   INT UNSIGNED    NOT NULL,
+  `fee`     BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ux_majors_code` (`code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `lecturers` (
+  `id`             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name`           VARCHAR(100) NOT NULL,
+  `specialization` VARCHAR(100) NOT NULL DEFAULT '',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `schedules` (
+  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `course`      VARCHAR(150) NOT NULL,
+  `lecturer_id` INT UNSIGNED NOT NULL,
+  `major_id`    INT UNSIGNED NOT NULL,
+  `day`         VARCHAR(10)  NOT NULL,
+  `time`        VARCHAR(5)   NOT NULL,
+  `room`        VARCHAR(20)  NOT NULL,
+  `quota`       INT UNSIGNED NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_schedules_major` (`major_id`),
+  CONSTRAINT `fk_schedules_lecturer` FOREIGN KEY (`lecturer_id`) REFERENCES `lecturers` (`id`),
+  CONSTRAINT `fk_schedules_major`    FOREIGN KEY (`major_id`)    REFERENCES `majors` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `applications` (
+  `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id`    INT UNSIGNED NOT NULL,
+  `code`       VARCHAR(20)  DEFAULT NULL,
+  `batch`      VARCHAR(10)  NOT NULL,
+  `phone`      VARCHAR(20)  NOT NULL DEFAULT '',
+  `address`    VARCHAR(300) NOT NULL DEFAULT '',
+  `major_id`   INT UNSIGNED DEFAULT NULL,
+  `status`     ENUM('draft','review','revision','valid') NOT NULL DEFAULT 'draft',
+  `note`       VARCHAR(500) NOT NULL DEFAULT '',
+  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ux_applications_user` (`user_id`),
+  UNIQUE KEY `ux_applications_code` (`code`),
+  KEY `ix_applications_major` (`major_id`),
+  KEY `ix_applications_status` (`status`),
+  CONSTRAINT `fk_applications_user`  FOREIGN KEY (`user_id`)  REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_applications_major` FOREIGN KEY (`major_id`) REFERENCES `majors` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `documents` (
+  `id`             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `application_id` INT UNSIGNED NOT NULL,
+  `doc_type`       VARCHAR(30)  NOT NULL,
+  `original_name`  VARCHAR(200) NOT NULL,
+  `stored_name`    VARCHAR(100) NOT NULL,
+  `mime`           VARCHAR(50)  NOT NULL,
+  `size`           INT UNSIGNED NOT NULL,
+  `uploaded_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ux_documents_stored` (`stored_name`),
+  UNIQUE KEY `ux_documents_app_type` (`application_id`, `doc_type`),
+  CONSTRAINT `fk_documents_application` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `payments` (
+  `id`             INT UNSIGNED    NOT NULL AUTO_INCREMENT,
+  `application_id` INT UNSIGNED    NOT NULL,
+  `invoice_no`     VARCHAR(20)     DEFAULT NULL,
+  `amount`         BIGINT UNSIGNED NOT NULL,
+  `method`         VARCHAR(50)     NOT NULL DEFAULT '',
+  `status`         ENUM('pending','paid','approved','rejected') NOT NULL DEFAULT 'pending',
+  `paid_at`        DATE            DEFAULT NULL,
+  `created_at`     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ux_payments_application` (`application_id`),
+  UNIQUE KEY `ux_payments_invoice` (`invoice_no`),
+  CONSTRAINT `fk_payments_application` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Note: "one active enrollment per student per class" is a partial unique index in SQLite;
+-- MySQL has no partial indexes, so that rule is enforced by the application.
+CREATE TABLE `enrollments` (
+  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id`     INT UNSIGNED NOT NULL,
+  `schedule_id` INT UNSIGNED NOT NULL,
+  `status`      ENUM('pending','confirmed','rejected') NOT NULL DEFAULT 'pending',
+  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `ix_enrollments_user` (`user_id`),
+  KEY `ix_enrollments_sched` (`schedule_id`, `status`),
+  CONSTRAINT `fk_enrollments_user`     FOREIGN KEY (`user_id`)     REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_enrollments_schedule` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

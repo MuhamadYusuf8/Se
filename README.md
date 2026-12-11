@@ -55,10 +55,20 @@ server/
   routes/student.js  /api/student/*
   routes/admin.js    /api/admin/*
   routes/documents.js /api/documents/:id (download)
+  export.js          database export (SQL dumps, .db copy)
+  schema.mysql.sql   MySQL version of the tables, for the export
   reset.js           npm run reset-db
 data/pu.db           the database (created on first start)
 uploads/             uploaded files (created on first start)
 ```
+
+## Database export
+Admin page → **Database** tab → three downloads, each with the full structure and all data (login sessions left out):
+- **SQL – MySQL / MariaDB**: import in phpMyAdmin (XAMPP): create a database, then *Import* this file.
+- **SQL – SQLite**: plain SQL text in the app's own format.
+- **SQLite database file (.db)**: open with DB Browser for SQLite.
+
+The MySQL table definitions are in `server/schema.mysql.sql`.
 
 ## Database tables
 `users`, `sessions`, `majors`, `lecturers`, `schedules`, `applications`, `documents`, `payments`, `enrollments` — see `server/schema.sql`.
@@ -82,6 +92,8 @@ uploads/             uploaded files (created on first start)
 | POST | /api/admin/payments/:id/status | admin | approved / rejected |
 | POST | /api/admin/enrollments/:id/status | admin | confirmed / rejected |
 | POST, DELETE | /api/admin/majors[/:id] | admin | add / delete major |
+| GET | /api/admin/database | admin | row count per table |
+| GET | /api/admin/database/export/mysql, sqlite, db | admin | download database export |
 
 ## Not yet included
 Lecturer & schedule management screens, real payment gateway, email notifications, HTTPS setup for deployment.
