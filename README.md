@@ -38,7 +38,7 @@ Railway reads `railway.json` (start command, health check at `/api/health`). Eve
 - Applicant: click Register on the login page.
 
 ## Flow
-Register → Login → Profile → Major → Upload documents → Submit → (Admin) Verify or Request revision → Pay → (Admin) Approve/Reject → Enroll classes → (Admin) Verify enrollment → My Schedule.
+Register → Login → Profile → Major → Upload documents → Submit → (Admin) Verify or Request revision → Pay → (Admin) Approve/Reject → Search Major / Search Lecturer → Enroll classes → (Admin) Verify enrollment → My Schedule.
 
 Before students can enroll, the admin sets up **Lecturers** and **Schedules** (classes per major, with day, start/end time, room, credits and quota).
 

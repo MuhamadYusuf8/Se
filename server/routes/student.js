@@ -50,6 +50,40 @@ router.get('/', (req, res) => {
       .map((c) => ({ ...c, mine: !!c.mine }));
   }
 
+  // After payment is approved: catalog of every major and lecturer with their classes,
+  // so the student can look around before enrolling.
+  let catalog = null;
+  if (payment && payment.status === 'approved') {
+    const all = db
+      .prepare(
+        `SELECT s.id, s.course_code, s.course, s.credits, s.day, s.start_time, s.end_time, s.room,
+                s.major_id, s.lecturer_id, l.name AS lecturer, m.name AS major
+           FROM schedules s JOIN lecturers l ON l.id = s.lecturer_id JOIN majors m ON m.id = s.major_id
+          ORDER BY CASE s.day WHEN 'Mon' THEN 1 WHEN 'Tue' THEN 2 WHEN 'Wed' THEN 3 WHEN 'Thu' THEN 4 WHEN 'Fri' THEN 5 ELSE 6 END, s.start_time`
+      )
+      .all();
+    const lecturers = db
+      .prepare(
+        `SELECT l.id, l.code, l.name, l.specialization, l.email, l.major_id, m.name AS major
+           FROM lecturers l LEFT JOIN majors m ON m.id = l.major_id ORDER BY l.name`
+      )
+      .all();
+    catalog = {
+      majors: majors.map((m) => {
+        const cls = all.filter((c) => c.major_id === m.id);
+        return {
+          id: m.id, code: m.code, name: m.name, faculty: m.faculty, fee: m.fee, quota: m.quota,
+          classes: cls,
+          lecturers: lecturers.filter((l) => l.major_id === m.id || cls.some((c) => c.lecturer_id === l.id)).map((l) => l.name),
+        };
+      }),
+      lecturers: lecturers.map((l) => {
+        const cls = all.filter((c) => c.lecturer_id === l.id);
+        return { ...l, classes: cls, credits: cls.reduce((n, c) => n + c.credits, 0) };
+      }),
+    };
+  }
+
   const enrollments = db
     .prepare(
       `SELECT e.id, e.status, e.created_at, e.schedule_id, s.course_code, s.course, s.credits, s.day,
@@ -71,6 +105,7 @@ router.get('/', (req, res) => {
     majors,
     payment,
     classes,
+    catalog,
     enrollments,
     payMethods: config.PAY_METHODS,
     maxCredits: config.MAX_CREDITS,

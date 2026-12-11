@@ -1,7 +1,7 @@
 // Applicant dashboard. State S comes from GET /api/student; every action calls the API then reloads S.
-let U=null,S=null,tab='profile',q='';
-const TABS=[['profile','My Profile'],['major','Select Major'],['docs','Documents'],['pay','Payment'],['enroll','Enrollment'],['schedule','My Schedule']];
-const STEPS=TABS.slice(0,5); // the admission steps shown in the progress bar
+let U=null,S=null,tab='profile',q='',qm='',ql='';
+const TABS=[['profile','My Profile'],['major','Select Major'],['docs','Documents'],['pay','Payment'],['smajor','Search Major'],['slec','Search Lecturer'],['enroll','Enrollment'],['schedule','My Schedule']];
+const STEPS=TABS.filter(t=>['profile','major','docs','pay','enroll'].includes(t[0])); // the admission steps shown in the progress bar
 const DAY_NAMES={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday'};
 const go=t=>{tab=t;draw()};
 const editable=()=>S.application.status=='draft'||S.application.status=='revision';
@@ -10,9 +10,9 @@ async function refresh(){S=await api('/student');draw()}
 function draw(){const a=S.application,p=S.payment;
  const dn={profile:!!(a.phone&&a.address),major:!!a.major_id,docs:a.status=='valid',pay:!!p&&p.status=='approved',enroll:S.enrollments.some(e=>e.status=='confirmed')};
  const stp='<div class="c"><div class="stp">'+STEPS.map((t,i)=>`<div class="st"><div class="dot ${dn[t[0]]?'dn':t[0]==tab?'cu':''}">${dn[t[0]]?'✓':i+1}</div><div style="font-weight:${t[0]==tab?700:500}">${t[1]}</div></div>`).join('')+'</div></div>';
- const body={profile:vProfile,major:vMajor,docs:vDocs,pay:vPay,enroll:vEnroll,schedule:vSchedule}[tab](a,p,dn);
+ const body={profile:vProfile,major:vMajor,docs:vDocs,pay:vPay,smajor:vSMajor,slec:vSLec,enroll:vEnroll,schedule:vSchedule}[tab](a,p,dn);
  layout('Applicant',TABS,tab,TABS.find(t=>t[0]==tab)[1],`Admission ID: ${esc(a.code)} · Batch ${esc(a.batch)}`,stp+body,tag(a.status));
- if(tab=='enroll'&&dn.pay)list()}
+ if(tab=='enroll'&&dn.pay)list();if(tab=='smajor'&&dn.pay)listMajors();if(tab=='slec'&&dn.pay)listLecs()}
 
 function vProfile(a){return `<div class="c col" style="max-width:640px"><h2>Personal data</h2>
 <div><label for="fn">Full name</label><input id="fn" maxlength="100" value="${esc(S.user.name)}"></div>
@@ -49,8 +49,30 @@ function vPay(a,p){if(!p)return `<div class="c"><h2>Payment</h2><p class="mu">Yo
  return `<div class="c col" style="max-width:640px"><h2>Invoice ${esc(p.invoice_no)}</h2><div class="g" style="justify-content:space-between"><span class="mu">Registration fee</span><b>${rp(p.amount)}</b></div><div>Status: ${tag(p.status)}</div>`+
  (p.status=='pending'||p.status=='rejected'?`${p.status=='rejected'?'<div class="al er">Payment rejected. Please retry.</div>':''}<div><label for="pm">Method</label><select id="pm">${S.payMethods.map(m=>`<option>${esc(m)}</option>`).join('')}</select></div><div><button class="b p" onclick="pay()">Pay now</button></div>`:'')+
  (p.status=='paid'?'<div class="al wt">Payment submitted. Waiting for admin approval.</div>':'')+
- (p.status=='approved'?`<div class="al ok"><b>Receipt:</b> paid ${rp(p.amount)} via ${esc(p.method)} on ${esc(p.paid_at)}. You can now enroll in classes.</div>`:'')+'</div>'}
+ (p.status=='approved'?`<div class="al ok"><b>Receipt:</b> paid ${rp(p.amount)} via ${esc(p.method)} on ${esc(p.paid_at)}. </div><div class="mu">Next: look up majors and lecturers, then enroll in your classes.</div><div class="g"><button class="b p" onclick="go('smajor')">Search Major</button><button class="b" onclick="go('slec')">Search Lecturer</button><button class="b" onclick="go('enroll')">Go to Enrollment</button></div>`:'')+'</div>'}
 const pay=act(async()=>{await api('/student/pay',{method:'POST',body:{method:$('#pm').value}});await refresh()});
+
+// ---- Search Major / Search Lecturer (open after payment is approved)
+const locked='<div class="c"><h2>Locked</h2><p class="mu">Complete payment first. After admin approves it you can look up majors and lecturers here.</p></div>';
+const clsLine=c=>`<div class="mu" style="font-size:13px">${esc(c.course_code)} ${esc(c.course)} · ${c.credits} SKS · ${esc(c.day)} ${esc(c.start_time)}-${esc(c.end_time)} · Room ${esc(c.room)}</div>`;
+// Jump to Enrollment with the class list already filtered
+const findClass=t=>{q=t;go('enroll')};
+
+function vSMajor(a,p,dn){if(!dn.pay)return locked;
+ return `<div class="c col"><h2>Search major</h2><div class="mu" style="font-size:13px">See every major, its classes and lecturers. You can only enroll in classes of your own major.</div><input id="qm" placeholder="Search major, faculty, course or lecturer" value="${esc(qm)}" oninput="qm=this.value;listMajors()" aria-label="Search majors"><div id="ml" class="col"></div></div>`}
+function listMajors(){const x=qm.toLowerCase(),mine=S.application.major_id;
+ const rows=S.catalog.majors.filter(m=>[m.code,m.name,m.faculty,...m.lecturers,...m.classes.map(c=>c.course+' '+c.course_code)].join(' ').toLowerCase().includes(x));
+ $('#ml').innerHTML=rows.map(m=>{const me=m.id==mine,sks=m.classes.reduce((n,c)=>n+c.credits,0);
+  return `<div class="row" style="flex-direction:column;align-items:stretch;gap:8px;${me?'border:2px solid #14295C':''}"><div class="g" style="justify-content:space-between;align-items:center"><div><b>${esc(m.name)}</b> <span class="mu" style="font-size:13px">${esc(m.code)}</span>${me?' <span class="tag ok">Your major</span>':''}<div class="mu" style="font-size:13px">Faculty of ${esc(m.faculty)} · Fee ${rp(m.fee)} · ${m.classes.length} class(es), ${sks} SKS · Lecturers: ${esc(m.lecturers.join(', ')||'-')}</div></div>${me?`<button class="b p s" onclick="go('enroll')">Enroll classes</button>`:''}</div>`+
+  (m.classes.length?`<div class="col" style="gap:4px;padding-left:12px;border-left:3px solid #E3E8F2">${m.classes.map(c=>`<div><b style="font-size:14px">${esc(c.course)}</b> <span class="mu" style="font-size:13px">· ${esc(c.lecturer)}</span>${clsLine(c)}</div>`).join('')}</div>`:'<div class="mu" style="font-size:13px">No class scheduled yet.</div>')+'</div>'}).join('')||'<div class="mu">No major matches your search.</div>'}
+
+function vSLec(a,p,dn){if(!dn.pay)return locked;
+ return `<div class="c col"><h2>Search lecturer</h2><div class="mu" style="font-size:13px">Find a lecturer by name, code, specialization, major or course, and see the classes they teach.</div><input id="ql" placeholder="Search lecturer, specialization, major or course" value="${esc(ql)}" oninput="ql=this.value;listLecs()" aria-label="Search lecturers"><div id="ll" class="col"></div></div>`}
+function listLecs(){const x=ql.toLowerCase(),mine=S.application.major_id;
+ const rows=S.catalog.lecturers.filter(l=>[l.code,l.name,l.specialization,l.major,l.email,...l.classes.map(c=>c.course+' '+c.course_code)].join(' ').toLowerCase().includes(x));
+ $('#ll').innerHTML=rows.map(l=>{const own=l.classes.some(c=>c.major_id==mine);
+  return `<div class="row" style="flex-direction:column;align-items:stretch;gap:8px"><div class="g" style="justify-content:space-between;align-items:center"><div><b>${esc(l.name)}</b> <span class="mu" style="font-size:13px">${esc(l.code)}</span><div class="mu" style="font-size:13px">${esc(l.specialization||'-')}${l.major?' · '+esc(l.major):''}${l.email?` · <a href="mailto:${esc(l.email)}">${esc(l.email)}</a>`:''} · ${l.classes.length} class(es), ${l.credits} SKS</div></div>${own?`<button class="b p s" onclick="findClass(S.catalog.lecturers.find(x=>x.id==${l.id}).name)">See classes to enroll</button>`:''}</div>`+
+  (l.classes.length?`<div class="col" style="gap:4px;padding-left:12px;border-left:3px solid #E3E8F2">${l.classes.map(c=>`<div><b style="font-size:14px">${esc(c.course)}</b> <span class="mu" style="font-size:13px">· ${esc(c.major)}${c.major_id==mine?' (your major)':''}</span>${clsLine(c)}</div>`).join('')}</div>`:'<div class="mu" style="font-size:13px">Not teaching any class yet.</div>')+'</div>'}).join('')||'<div class="mu">No lecturer matches your search.</div>'}
 
 const credits=()=>S.enrollments.filter(e=>e.status!='rejected').reduce((n,e)=>n+e.credits,0);
 function vEnroll(a,p,dn){if(!dn.pay)return '<div class="c"><h2>Enrollment locked</h2><p class="mu">Complete payment first.</p></div>';
