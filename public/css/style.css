@@ -27,3 +27,7 @@ table{width:100%;border-collapse:collapse;text-align:left}th{font-size:13px;colo
 .side h1{font-size:42px;line-height:1.1}.form{flex:1;display:flex;align-items:center;justify-content:center;padding:40px}
 .tabs{display:flex;gap:8px;background:#EDF1F9;padding:5px;border-radius:12px}.tabs button{flex:1;min-height:40px;border:0;border-radius:9px;background:none;font:600 15px 'Inter',sans-serif;cursor:pointer}.tabs .on{background:#14295C;color:#fff}
 @media(max-width:860px){.r,.auth{flex-direction:column}.nav{width:auto;flex-direction:row;flex-wrap:wrap}.m{padding:20px}.side{padding:32px}}
+textarea{width:100%;border:1.5px solid #C5CEE0;border-radius:10px;padding:10px 14px;font:15px 'Inter',sans-serif;color:#14213D;resize:vertical}
+dialog{border:0;border-radius:14px;padding:28px;width:min(520px,92vw);max-height:90vh;color:#14213D;box-shadow:0 20px 60px rgba(20,33,61,.3)}
+dialog::backdrop{background:rgba(20,33,61,.45)}
+.acts{display:flex;gap:6px;flex-wrap:wrap}

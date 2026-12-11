@@ -92,6 +92,10 @@ The MySQL table definitions are in `server/schema.mysql.sql`.
 | POST | /api/admin/payments/:id/status | admin | approved / rejected |
 | POST | /api/admin/enrollments/:id/status | admin | confirmed / rejected |
 | POST, DELETE | /api/admin/majors[/:id] | admin | add / delete major |
+| PUT, DELETE | /api/admin/admissions/:id | admin | edit applicant + application / delete applicant completely |
+| PUT, DELETE | /api/admin/payments/:id | admin | edit invoice / delete invoice (application returns to review) |
+| PUT, DELETE | /api/admin/enrollments/:id | admin | edit class + status / delete enrollment |
+| PUT | /api/admin/majors/:id | admin | edit major (quota not below current applicants) |
 | GET | /api/admin/database | admin | row count per table |
 | GET | /api/admin/database/export/mysql, sqlite, db | admin | download database export |
 

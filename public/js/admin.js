@@ -8,11 +8,11 @@ const load=act(async()=>{const t=tab,d=await api('/admin/'+URL_OF[t]);if(t===tab
 function draw(){let h='';const t=TABS.find(x=>x[0]==tab)[1];
  if(tab=='adm'){const s=D.stats;
   h=`<div class="g">${[['Total',s.total],['Awaiting verification',s.review],['Revision requested',s.revision],['Verified',s.valid]].map(x=>`<div class="c f1" style="padding:20px"><div class="mu" style="font-size:13px;font-weight:600">${x[0]}</div><div style="font-size:32px;font-weight:700">${x[1]}</div></div>`).join('')}</div>`+
-  tbl(['Admission ID','Name','Major','Documents','Status',''],D.rows.map(a=>[esc(a.code),`${esc(a.name)}<div class="mu" style="font-size:13px">${esc(a.email)}${a.phone?' · '+esc(a.phone):''}</div>`,esc(a.major||'-'),a.docs.map(d=>`<a href="/api/documents/${d.id}" title="${esc(d.label)}">${esc(d.name)}</a>`).join('<br>')||'-',tag(a.status)+(a.status=='revision'&&a.note?`<div class="mu" style="font-size:13px">${esc(a.note)}</div>`:''),a.status=='review'?`<button class="b p s" onclick="verify(${a.id})">Verify</button> <button class="b d s" onclick="revise(${a.id})">Request revision</button>`:'']))}
- if(tab=='pay')h=tbl(['Invoice','Applicant','Amount','Method','Status',''],D.rows.map(p=>[esc(p.invoice_no),`${esc(p.name)}<div class="mu" style="font-size:13px">${esc(p.code)}</div>`,rp(p.amount),esc(p.method||'-'),tag(p.status),p.status=='paid'?`<button class="b p s" onclick="pst(${p.id},'approved')">Approve</button> <button class="b d s" onclick="pst(${p.id},'rejected')">Reject</button>`:'']));
- if(tab=='enr')h=tbl(['Applicant','Class','Date','Status',''],D.rows.map(e=>[esc(e.name),esc(e.course),esc(e.created_at.slice(0,10)),tag(e.status),e.status=='pending'?`<button class="b p s" onclick="est(${e.id},'confirmed')">Verify</button> <button class="b d s" onclick="est(${e.id},'rejected')">Reject</button>`:'']));
+  tbl(['Admission ID','Name','Major','Documents','Status','Actions'],D.rows.map(a=>[esc(a.code),`${esc(a.name)}<div class="mu" style="font-size:13px">${esc(a.email)}${a.phone?' · '+esc(a.phone):''}</div>`,esc(a.major||'-'),a.docs.map(d=>`<a href="/api/documents/${d.id}" title="${esc(d.name)}" style="white-space:nowrap">${esc(d.label)}</a>`).join('<br>')||'-',tag(a.status)+(a.status=='revision'&&a.note?`<div class="mu" style="font-size:13px">${esc(a.note)}</div>`:''),acts(a.status=='review'?`<button class="b p s" onclick="verify(${a.id})">Verify</button><button class="b d s" onclick="revise(${a.id})">Request revision</button>`:'','Adm',a.id)]))}
+ if(tab=='pay')h=tbl(['Invoice','Applicant','Amount','Method','Paid on','Status','Actions'],D.rows.map(p=>[esc(p.invoice_no),`${esc(p.name)}<div class="mu" style="font-size:13px">${esc(p.code)}</div>`,rp(p.amount),esc(p.method||'-'),esc(p.paid_at||'-'),tag(p.status),acts(p.status=='paid'?`<button class="b p s" onclick="pst(${p.id},'approved')">Approve</button><button class="b d s" onclick="pst(${p.id},'rejected')">Reject</button>`:'','Pay',p.id)]));
+ if(tab=='enr')h=tbl(['Applicant','Class','Date','Status','Actions'],D.rows.map(e=>[esc(e.name),esc(e.course),esc(e.created_at.slice(0,10)),tag(e.status),acts(e.status=='pending'?`<button class="b p s" onclick="est(${e.id},'confirmed')">Verify</button><button class="b d s" onclick="est(${e.id},'rejected')">Reject</button>`:'','Enr',e.id)]));
  if(tab=='maj')h=`<div class="c g" style="align-items:flex-end"><div class="f1"><label for="mn">Major name</label><input id="mn" maxlength="100"></div><div class="f1"><label for="mf">Faculty</label><input id="mf" maxlength="100"></div><div style="width:120px"><label for="mq">Quota</label><input id="mq" type="number" min="0" value="40"></div><div style="width:160px"><label for="mfee">Fee (Rp)</label><input id="mfee" type="number" min="0" value="5000000"></div><button class="b p" onclick="addMaj()">Add major</button></div>`+
-  tbl(['ID','Major','Faculty','Applicants / Quota','Fee',''],D.rows.map(m=>[esc(m.code),esc(m.name),esc(m.faculty),m.used+' / '+m.quota,rp(m.fee),m.used||m.classes?`<span class="mu" style="font-size:13px">In use</span>`:`<button class="b d s" onclick="delMaj(${m.id})">Delete</button>`]));
+  tbl(['ID','Major','Faculty','Applicants / Quota','Fee','Actions'],D.rows.map(m=>[esc(m.code),esc(m.name),esc(m.faculty),m.used+' / '+m.quota,rp(m.fee),acts('','Maj',m.id)]));
  if(tab=='db'){const total=D.tables.reduce((n,x)=>n+(x.table=='sessions'?0:x.rows),0);
   const dl=(f,title,desc,primary)=>`<div class="row f1" style="align-items:flex-start;flex-direction:column"><div><b>${title}</b><div class="mu" style="font-size:13px">${desc}</div></div><a class="b ${primary?'p':''} s" style="text-decoration:none" href="/api/admin/database/export/${f}" download>Download</a></div>`;
   h=`<div class="c col"><h2>Download database</h2><div class="mu">Full export of every table: structure (CREATE TABLE) and all data (INSERT), like an export from phpMyAdmin or Supabase. Login sessions are left out.</div>
@@ -29,6 +29,52 @@ const pst=act(async(id,status)=>{await post(`/admin/payments/${id}/status`,{stat
 const est=act(async(id,status)=>{await post(`/admin/enrollments/${id}/status`,{status});await load()});
 const addMaj=act(async()=>{const name=$('#mn').value.trim(),faculty=$('#mf').value.trim();if(!name||!faculty)return alert('Fill name and faculty.');
  await post('/admin/majors',{name,faculty,quota:Number($('#mq').value),fee:Number($('#mfee').value)});await load()});
-const delMaj=act(async id=>{if(!confirm('Delete this major?'))return;await api('/admin/majors/'+id,{method:'DELETE'});await load()});
+const del=async(url,question)=>{if(!confirm(question))return;await api(url,{method:'DELETE'});await load()};
+const put=(url,body)=>api(url,{method:'PUT',body});
+const row=id=>D.rows.find(x=>x.id===id);
+// Workflow buttons (if any) followed by Edit and Delete
+const acts=(extra,kind,id)=>`<div class="acts">${extra}<button class="b s" onclick="edit${kind}(${id})">Edit</button><button class="b d s" onclick="del${kind}(${id})">Delete</button></div>`;
+const STATUS=list=>list.map(s=>[s,s[0].toUpperCase()+s.slice(1)]);
+
+// ----- Admissions
+const editAdm=id=>{const a=row(id);
+ formDialog('Edit admission '+a.code,[
+  {name:'name',label:'Full name',value:a.name,max:100,required:true},
+  {name:'email',label:'Email',type:'email',value:a.email,max:200,required:true},
+  {name:'phone',label:'Phone',value:a.phone,max:20},
+  {name:'address',label:'Address',value:a.address,max:300},
+  {name:'major_id',label:'Major',type:'select',value:a.major_id??'',options:[['','- none -'],...D.majors.map(m=>[m.id,m.name])]},
+  {name:'status',label:'Status',type:'select',value:a.status,options:STATUS(['draft','review','revision','valid']),hint:'Setting "valid" creates the invoice if there is none yet.'},
+  {name:'note',label:'Revision note',type:'textarea',value:a.note,max:500}],
+  async d=>{await put('/admin/admissions/'+id,d);await load()})};
+const delAdm=act(async id=>{const a=row(id);await del('/admin/admissions/'+id,`Delete ${a.code} (${a.name})?\n\nThis permanently deletes the applicant's account, uploaded documents, invoice and class enrollments. It cannot be undone.`)});
+
+// ----- Payments
+const editPay=id=>{const p=row(id);
+ formDialog('Edit invoice '+p.invoice_no,[
+  {name:'amount',label:'Amount (Rp)',type:'number',value:p.amount,required:true},
+  {name:'method',label:'Method',type:'select',value:p.method,options:[['','- not paid yet -'],...D.methods.map(m=>[m,m])]},
+  {name:'paid_at',label:'Paid on',type:'date',value:p.paid_at||''},
+  {name:'status',label:'Status',type:'select',value:p.status,options:STATUS(['pending','paid','approved','rejected'])}],
+  async d=>{await put('/admin/payments/'+id,d);await load()})};
+const delPay=act(async id=>{const p=row(id);await del('/admin/payments/'+id,`Delete invoice ${p.invoice_no} (${p.name})?\n\nThe application goes back to "review"; verifying it again creates a new invoice.`)});
+
+// ----- Enrollments
+const editEnr=id=>{const e=row(id),list=D.schedules.filter(s=>!e.major_id||s.major_id===e.major_id);
+ formDialog('Edit enrollment of '+e.name,[
+  {name:'schedule_id',label:'Class',type:'select',value:e.schedule_id,options:list.map(s=>[s.id,`${s.course} (${s.day} ${s.time}) · ${s.taken}/${s.quota}`])},
+  {name:'status',label:'Status',type:'select',value:e.status,options:STATUS(['pending','confirmed','rejected'])}],
+  async d=>{await put('/admin/enrollments/'+id,{schedule_id:Number(d.schedule_id),status:d.status});await load()})};
+const delEnr=act(async id=>{const e=row(id);await del('/admin/enrollments/'+id,`Delete the enrollment of ${e.name} in ${e.course}? The seat becomes free again.`)});
+
+// ----- Majors
+const editMaj=id=>{const m=row(id);
+ formDialog('Edit major '+m.code,[
+  {name:'name',label:'Major name',value:m.name,max:100,required:true},
+  {name:'faculty',label:'Faculty',value:m.faculty,max:100,required:true},
+  {name:'quota',label:'Quota',type:'number',value:m.quota,required:true,hint:`${m.used} applicant(s) have chosen this major; the quota cannot be lower.`},
+  {name:'fee',label:'Fee (Rp)',type:'number',value:m.fee,required:true,hint:'Applies to new invoices; existing invoices keep their amount.'}],
+  async d=>{await put('/admin/majors/'+id,d);await load()})};
+const delMaj=act(async id=>{const m=row(id);await del('/admin/majors/'+id,`Delete major ${m.name}?`)});
 
 act(async()=>{U=await guard('admin');if(U)await load()})();
