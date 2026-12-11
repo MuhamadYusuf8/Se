@@ -1,14 +1,16 @@
 // Applicant dashboard. State S comes from GET /api/student; every action calls the API then reloads S.
 let U=null,S=null,tab='profile',q='';
-const TABS=[['profile','My Profile'],['major','Select Major'],['docs','Documents'],['pay','Payment'],['enroll','Enrollment']];
+const TABS=[['profile','My Profile'],['major','Select Major'],['docs','Documents'],['pay','Payment'],['enroll','Enrollment'],['schedule','My Schedule']];
+const STEPS=TABS.slice(0,5); // the admission steps shown in the progress bar
+const DAY_NAMES={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday'};
 const go=t=>{tab=t;draw()};
 const editable=()=>S.application.status=='draft'||S.application.status=='revision';
 async function refresh(){S=await api('/student');draw()}
 
 function draw(){const a=S.application,p=S.payment;
  const dn={profile:!!(a.phone&&a.address),major:!!a.major_id,docs:a.status=='valid',pay:!!p&&p.status=='approved',enroll:S.enrollments.some(e=>e.status=='confirmed')};
- const stp='<div class="c"><div class="stp">'+TABS.map((t,i)=>`<div class="st"><div class="dot ${dn[t[0]]?'dn':t[0]==tab?'cu':''}">${dn[t[0]]?'✓':i+1}</div><div style="font-weight:${t[0]==tab?700:500}">${t[1]}</div></div>`).join('')+'</div></div>';
- const body={profile:vProfile,major:vMajor,docs:vDocs,pay:vPay,enroll:vEnroll}[tab](a,p,dn);
+ const stp='<div class="c"><div class="stp">'+STEPS.map((t,i)=>`<div class="st"><div class="dot ${dn[t[0]]?'dn':t[0]==tab?'cu':''}">${dn[t[0]]?'✓':i+1}</div><div style="font-weight:${t[0]==tab?700:500}">${t[1]}</div></div>`).join('')+'</div></div>';
+ const body={profile:vProfile,major:vMajor,docs:vDocs,pay:vPay,enroll:vEnroll,schedule:vSchedule}[tab](a,p,dn);
  layout('Applicant',TABS,tab,TABS.find(t=>t[0]==tab)[1],`Admission ID: ${esc(a.code)} · Batch ${esc(a.batch)}`,stp+body,tag(a.status));
  if(tab=='enroll'&&dn.pay)list()}
 
@@ -50,12 +52,26 @@ function vPay(a,p){if(!p)return `<div class="c"><h2>Payment</h2><p class="mu">Yo
  (p.status=='approved'?`<div class="al ok"><b>Receipt:</b> paid ${rp(p.amount)} via ${esc(p.method)} on ${esc(p.paid_at)}. You can now enroll in classes.</div>`:'')+'</div>'}
 const pay=act(async()=>{await api('/student/pay',{method:'POST',body:{method:$('#pm').value}});await refresh()});
 
+const credits=()=>S.enrollments.filter(e=>e.status!='rejected').reduce((n,e)=>n+e.credits,0);
 function vEnroll(a,p,dn){if(!dn.pay)return '<div class="c"><h2>Enrollment locked</h2><p class="mu">Complete payment first.</p></div>';
- return `<div class="g" style="align-items:flex-start"><div class="c col" style="flex:2;min-width:300px"><h2>Available classes</h2><input id="qs" placeholder="Search class or lecturer" value="${esc(q)}" oninput="q=this.value;list()" aria-label="Search classes"><div id="cl" class="col"></div></div>
- <div class="c col f1"><h2>My enrollment</h2>${S.enrollments.length?S.enrollments.map(e=>`<div class="row"><span>${esc(e.course)}</span>${tag(e.status)}</div>`).join(''):'<div class="mu">No class yet.</div>'}</div></div>`}
-function list(){const x=q.toLowerCase();
- $('#cl').innerHTML=S.classes.filter(s=>(s.course+s.lecturer).toLowerCase().includes(x)).map(s=>{const full=s.taken>=s.quota;
-  return `<div class="row"><div><b>${esc(s.course)}</b><div class="mu" style="font-size:13px">${esc(s.lecturer)} · ${esc(s.day)} ${esc(s.time)} · Room ${esc(s.room)}</div></div><div class="g" style="gap:12px;align-items:center"><span class="tag ${full?'er':'ok'}">${full?'Full':'Open'}</span><span class="mu" style="font-size:13px">${s.taken}/${s.quota}</span><button class="b p s" ${full||s.mine?'disabled':''} onclick="enr(${s.id})">${s.mine?'Enrolled':'Enroll'}</button></div></div>`}).join('')||'<div class="mu">No class available for your major.</div>'}
+ const c=credits();
+ return `<div class="g" style="align-items:flex-start"><div class="c col" style="flex:2;min-width:300px"><h2>Available classes</h2><div class="mu" style="font-size:13px">Classes that overlap a class you already took cannot be taken. Maximum ${S.maxCredits} credits (SKS).</div><input id="qs" placeholder="Search course, code or lecturer" value="${esc(q)}" oninput="q=this.value;list()" aria-label="Search classes"><div id="cl" class="col"></div></div>
+ <div class="c col f1"><h2>My enrollment</h2><div class="mu">${c} / ${S.maxCredits} credits (SKS)</div>${S.enrollments.length?S.enrollments.map(e=>`<div class="row"><div><b>${esc(e.course)}</b><div class="mu" style="font-size:13px">${esc(e.course_code)} · ${e.credits} SKS · ${esc(e.day)} ${esc(e.start_time)}-${esc(e.end_time)}</div></div><div class="acts" style="align-items:center">${tag(e.status)}${e.status=='pending'?`<button class="b s" onclick="cancelEnr(${e.id})">Cancel</button>`:''}</div></div>`).join(''):'<div class="mu">No class yet.</div>'}</div></div>`}
+// Does this class overlap one of my active classes?
+const clashOf=s=>S.enrollments.find(e=>e.status!='rejected'&&e.schedule_id!==s.id&&e.day===s.day&&e.start_time<s.end_time&&s.start_time<e.end_time);
+function list(){const x=q.toLowerCase(),c=credits();
+ $('#cl').innerHTML=S.classes.filter(s=>(s.course+s.course_code+s.lecturer).toLowerCase().includes(x)).map(s=>{const full=s.taken>=s.quota,clash=!s.mine&&clashOf(s),over=!s.mine&&c+s.credits>S.maxCredits;
+  const why=full?'Full':clash?`Clashes with ${clash.course}`:over?'Over credit limit':'';
+  return `<div class="row"><div><b>${esc(s.course)}</b> <span class="mu" style="font-size:13px">${esc(s.course_code)} · ${s.credits} SKS</span><div class="mu" style="font-size:13px">${esc(s.lecturer)} · ${esc(s.day)} ${esc(s.start_time)}-${esc(s.end_time)} · Room ${esc(s.room)}</div>${why&&!full?`<div style="font-size:13px;color:#8E1621">${esc(why)}</div>`:''}</div><div class="g" style="gap:12px;align-items:center"><span class="tag ${full?'er':'ok'}">${full?'Full':'Open'}</span><span class="mu" style="font-size:13px">${s.taken}/${s.quota}</span><button class="b p s" ${why||s.mine?'disabled':''} onclick="enr(${s.id})">${s.mine?'Enrolled':'Enroll'}</button></div></div>`}).join('')||'<div class="mu">No class available for your major.</div>'}
 const enr=act(async id=>{await api('/student/enrollments',{method:'POST',body:{scheduleId:id}});await refresh()});
+const cancelEnr=act(async id=>{if(!confirm('Cancel this enrollment?'))return;await api('/student/enrollments/'+id,{method:'DELETE'});await refresh()});
+
+// Weekly timetable of the classes the student holds (pending + confirmed)
+function vSchedule(a,p,dn){const mine=S.enrollments.filter(e=>e.status!='rejected');
+ if(!mine.length)return `<div class="c col"><h2>My weekly schedule</h2><p class="mu">${dn.pay?'You have not enrolled in any class yet.':'Complete payment first, then enroll in your classes.'}</p>${dn.pay?'<div><button class="b p" onclick="go(\'enroll\')">Go to Enrollment</button></div>':''}</div>`;
+ const days=Object.keys(DAY_NAMES).filter(d=>mine.some(e=>e.day===d));
+ return `<div class="c col"><div class="t"><h2>My weekly schedule</h2><div class="mu">${mine.length} class(es) · ${credits()} credits (SKS)</div></div>`+
+  days.map(d=>`<div class="col" style="gap:8px"><b>${DAY_NAMES[d]}</b>${mine.filter(e=>e.day===d).map(e=>`<div class="row"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><b style="min-width:110px">${esc(e.start_time)} – ${esc(e.end_time)}</b><div><b>${esc(e.course)}</b><div class="mu" style="font-size:13px">${esc(e.course_code)} · ${e.credits} SKS · ${esc(e.lecturer)} · Room ${esc(e.room)}</div></div></div>${tag(e.status)}</div>`).join('')}</div>`).join('')+
+  `<div class="mu" style="font-size:13px">"Pending" classes still need admin verification.</div></div>`}
 
 act(async()=>{U=await guard('student');if(U)await refresh()})();

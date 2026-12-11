@@ -13,21 +13,54 @@ db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeou
 // otherwise CREATE TABLE IF NOT EXISTS would add new empty tables next to the old ones.
 function migrate() {
   const hasTable = (name) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+  const columns = (table) => db.prepare(`PRAGMA table_info("${table}")`).all().map((c) => c.name);
+  const done = [];
 
-  // v2: table "users" renamed to "students". SQLite also updates the foreign keys in
-  // sessions / applications / enrollments that point to it, so no data is lost.
-  if (hasTable('users') && !hasTable('students')) {
-    db.exec('PRAGMA legacy_alter_table = OFF;');
-    db.exec('BEGIN IMMEDIATE');
-    try {
+  db.exec('PRAGMA legacy_alter_table = OFF;');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // v2: table "users" renamed to "students". SQLite also updates the foreign keys in
+    // sessions / applications / enrollments that point to it, so no data is lost.
+    if (hasTable('users') && !hasTable('students')) {
       db.exec('ALTER TABLE users RENAME TO students');
-      db.exec('COMMIT');
-      console.log('Database migrated: table "users" renamed to "students".');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
+      done.push('table "users" renamed to "students"');
     }
+
+    // v3: lecturer details (code, email, phone, home major)
+    if (hasTable('lecturers')) {
+      const c = columns('lecturers');
+      if (!c.includes('code')) {
+        db.exec('ALTER TABLE lecturers ADD COLUMN code TEXT');
+        db.exec("UPDATE lecturers SET code = printf('L%03d', id)");
+      }
+      if (!c.includes('email')) db.exec("ALTER TABLE lecturers ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+      if (!c.includes('phone')) db.exec("ALTER TABLE lecturers ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+      if (!c.includes('major_id')) db.exec('ALTER TABLE lecturers ADD COLUMN major_id INTEGER REFERENCES majors(id) ON DELETE SET NULL');
+      if (c.length !== columns('lecturers').length) done.push('lecturers: added code, email, phone, major_id');
+    }
+
+    // v3: schedule details (course code, credits/SKS, start + end time)
+    if (hasTable('schedules')) {
+      const c = columns('schedules');
+      if (c.includes('time') && !c.includes('start_time')) db.exec('ALTER TABLE schedules RENAME COLUMN time TO start_time');
+      if (!c.includes('credits')) db.exec('ALTER TABLE schedules ADD COLUMN credits INTEGER NOT NULL DEFAULT 3');
+      if (!c.includes('course_code')) {
+        db.exec("ALTER TABLE schedules ADD COLUMN course_code TEXT NOT NULL DEFAULT ''");
+        db.exec("UPDATE schedules SET course_code = printf('C%03d', id)");
+      }
+      if (!c.includes('end_time')) {
+        db.exec("ALTER TABLE schedules ADD COLUMN end_time TEXT NOT NULL DEFAULT ''");
+        // 50 minutes per credit, as usual for SKS
+        db.exec("UPDATE schedules SET end_time = strftime('%H:%M', start_time, '+' || (credits * 50) || ' minutes')");
+      }
+      if (c.join() !== columns('schedules').join()) done.push('schedules: added course_code, credits, end_time (time -> start_time)');
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
+  done.forEach((d) => console.log(`Database migrated: ${d}.`));
 }
 migrate();
 
@@ -51,6 +84,31 @@ function majorSeatsUsed(majorId, exceptUserId = 0) {
   return db
     .prepare('SELECT COUNT(*) AS n FROM applications WHERE major_id = ? AND user_id <> ?')
     .get(majorId, exceptUserId).n;
+}
+
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// Active (pending or confirmed) classes of a student that overlap the given day/time.
+function studentClashes(userId, day, start, end, exceptEnrollmentId = 0) {
+  return db
+    .prepare(
+      `SELECT s.course, s.day, s.start_time, s.end_time
+         FROM enrollments e JOIN schedules s ON s.id = e.schedule_id
+        WHERE e.user_id = ? AND e.status <> 'rejected' AND e.id <> ?
+          AND s.day = ? AND s.start_time < ? AND ? < s.end_time`
+    )
+    .all(userId, exceptEnrollmentId, day, end, start);
+}
+
+// Total credits (SKS) of a student's active enrollments.
+function studentCredits(userId, exceptEnrollmentId = 0) {
+  return db
+    .prepare(
+      `SELECT COALESCE(SUM(s.credits), 0) AS n
+         FROM enrollments e JOIN schedules s ON s.id = e.schedule_id
+        WHERE e.user_id = ? AND e.status <> 'rejected' AND e.id <> ?`
+    )
+    .get(userId, exceptEnrollmentId).n;
 }
 
 // Number of seats taken in a class (pending + confirmed enrollments).
@@ -85,24 +143,39 @@ function seed() {
       vcd: addMajor.run('M4', 'Visual Communication Design', 'Humanities', 40, 5000000).lastInsertRowid,
     };
 
-    const addLecturer = db.prepare('INSERT INTO lecturers (name, specialization) VALUES (?, ?)');
-    const l1 = addLecturer.run('Lecturer One', 'Software Engineering').lastInsertRowid;
-    const l2 = addLecturer.run('Lecturer Two', 'Management').lastInsertRowid;
-    const l3 = addLecturer.run('Lecturer Three', 'Thermodynamics').lastInsertRowid;
-    const l4 = addLecturer.run('Lecturer Four', 'Design').lastInsertRowid;
+    const addLecturer = db.prepare(
+      "INSERT INTO lecturers (name, specialization, email, phone, major_id) VALUES (?, ?, ?, ?, ?)"
+    );
+    const lec = (name, spec, email, major) => {
+      const id = addLecturer.run(name, spec, email, '', major).lastInsertRowid;
+      db.prepare("UPDATE lecturers SET code = printf('L%03d', id) WHERE id = ?").run(id);
+      return id;
+    };
+    const l1 = lec('Lecturer One', 'Software Engineering', 'lecturer.one@pu.ac.id', m.it);
+    const l2 = lec('Lecturer Two', 'Management', 'lecturer.two@pu.ac.id', m.bm);
+    const l3 = lec('Lecturer Three', 'Thermodynamics', 'lecturer.three@pu.ac.id', m.me);
+    const l4 = lec('Lecturer Four', 'Design', 'lecturer.four@pu.ac.id', m.vcd);
+    const l5 = lec('Lecturer Five', 'Discrete Mathematics', 'lecturer.five@pu.ac.id', m.it);
+    const l6 = lec('Lecturer Six', 'Web Development', 'lecturer.six@pu.ac.id', m.it);
 
     const addClass = db.prepare(
-      'INSERT INTO schedules (course, lecturer_id, major_id, day, time, room, quota) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      `INSERT INTO schedules (course_code, course, credits, lecturer_id, major_id, day, start_time, end_time, room, quota)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    addClass.run('Introduction to Programming', l1, m.it, 'Mon', '08:00', 'A101', 30);
-    addClass.run('Database Systems', l1, m.it, 'Tue', '10:00', 'A102', 2);
-    addClass.run('Principles of Management', l2, m.bm, 'Wed', '13:00', 'B201', 40);
-    addClass.run('Engineering Mechanics', l3, m.me, 'Thu', '09:00', 'C301', 30);
-    addClass.run('Visual Fundamentals', l4, m.vcd, 'Fri', '11:00', 'D101', 25);
+    addClass.run('IT101', 'Introduction to Programming', 3, l1, m.it, 'Mon', '08:00', '10:30', 'A101', 30);
+    addClass.run('IT201', 'Database Systems', 3, l1, m.it, 'Tue', '10:00', '12:30', 'A102', 2);
+    addClass.run('BM101', 'Principles of Management', 3, l2, m.bm, 'Wed', '13:00', '15:30', 'B201', 40);
+    addClass.run('ME101', 'Engineering Mechanics', 3, l3, m.me, 'Thu', '09:00', '11:30', 'C301', 30);
+    addClass.run('VC101', 'Visual Fundamentals', 3, l4, m.vcd, 'Fri', '11:00', '13:30', 'D101', 25);
+    addClass.run('IT102', 'Discrete Mathematics', 2, l5, m.it, 'Wed', '08:00', '09:40', 'A103', 35);
+    addClass.run('IT202', 'Web Programming', 3, l6, m.it, 'Thu', '13:00', '15:30', 'Lab 1', 25);
+    // Second class of IT101 at an overlapping time, to show the clash check
+    addClass.run('IT101', 'Introduction to Programming (Class B)', 3, l5, m.it, 'Mon', '09:00', '11:30', 'A104', 30);
+    addClass.run('BM102', 'Business Communication', 2, l2, m.bm, 'Thu', '08:00', '09:40', 'B202', 40);
   });
 }
 
 seed();
 db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 
-module.exports = { db, tx, majorSeatsUsed, classSeatsTaken };
+module.exports = { db, tx, majorSeatsUsed, classSeatsTaken, studentClashes, studentCredits, DAYS };

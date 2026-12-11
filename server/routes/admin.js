@@ -1,6 +1,6 @@
 // /api/admin - verification, payments, enrollments and majors
 const express = require('express');
-const { db, tx, majorSeatsUsed } = require('../db');
+const { db, tx, majorSeatsUsed, studentClashes } = require('../db');
 const config = require('../config');
 const { fail, str, id, EMAIL_RE } = require('../http');
 const { requireRole } = require('../auth');
@@ -206,7 +206,7 @@ router.delete('/payments/:id', (req, res) => {
 router.get('/enrollments', (req, res) => {
   const rows = db
     .prepare(
-      `SELECT e.id, e.status, e.created_at, e.schedule_id, u.name, s.course, a.major_id
+      `SELECT e.id, e.status, e.created_at, e.schedule_id, u.name, s.course, s.course_code, s.day, s.start_time, s.end_time, a.major_id
          FROM enrollments e
          JOIN students u ON u.id = e.user_id
          JOIN schedules s ON s.id = e.schedule_id
@@ -216,7 +216,7 @@ router.get('/enrollments', (req, res) => {
     .all();
   const schedules = db
     .prepare(
-      `SELECT s.id, s.course, s.major_id, s.quota, s.day, s.time,
+      `SELECT s.id, s.course_code, s.course, s.major_id, s.quota, s.day, s.start_time, s.end_time,
               (SELECT COUNT(*) FROM enrollments e WHERE e.schedule_id = s.id AND e.status <> 'rejected') AS taken
          FROM schedules s ORDER BY s.course`
     )
@@ -249,7 +249,7 @@ router.put('/enrollments/:id', (req, res) => {
       .prepare('SELECT e.user_id, a.major_id FROM enrollments e LEFT JOIN applications a ON a.user_id = e.user_id WHERE e.id = ?')
       .get(enrId);
     if (!e) fail(404, 'Enrollment not found.');
-    const s = db.prepare('SELECT major_id, quota FROM schedules WHERE id = ?').get(scheduleId);
+    const s = db.prepare('SELECT major_id, quota, day, start_time, end_time FROM schedules WHERE id = ?').get(scheduleId);
     if (!s) fail(404, 'Class not found.');
     if (e.major_id && s.major_id !== e.major_id) fail(400, "This class is not in the student's major.");
     if (status !== 'rejected') {
@@ -261,6 +261,8 @@ router.put('/enrollments/:id', (req, res) => {
         .prepare("SELECT COUNT(*) AS n FROM enrollments WHERE schedule_id = ? AND status <> 'rejected' AND id <> ?")
         .get(scheduleId, enrId).n;
       if (taken >= s.quota) fail(409, 'That class is full.');
+      const clash = studentClashes(e.user_id, s.day, s.start_time, s.end_time, enrId)[0];
+      if (clash) fail(409, `Time clash with the student's class ${clash.course} (${clash.day} ${clash.start_time}-${clash.end_time}).`);
     }
     db.prepare('UPDATE enrollments SET schedule_id = ?, status = ? WHERE id = ?').run(scheduleId, status, enrId);
   });

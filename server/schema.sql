@@ -31,18 +31,25 @@ CREATE TABLE IF NOT EXISTS majors (
 
 CREATE TABLE IF NOT EXISTS lecturers (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  name           TEXT NOT NULL,
-  specialization TEXT NOT NULL DEFAULT ''
+  code           TEXT    UNIQUE,                       -- e.g. L001 (set automatically)
+  name           TEXT    NOT NULL,
+  specialization TEXT    NOT NULL DEFAULT '',
+  email          TEXT    NOT NULL DEFAULT '',
+  phone          TEXT    NOT NULL DEFAULT '',
+  major_id       INTEGER REFERENCES majors(id) ON DELETE SET NULL   -- home study program (optional)
 );
 
--- Classes a student can enroll in, per major
+-- Classes a student can enroll in, per major. Times are 'HH:MM' (24h).
 CREATE TABLE IF NOT EXISTS schedules (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  course_code TEXT    NOT NULL DEFAULT '',            -- e.g. IT101 (several classes may share a code)
   course      TEXT    NOT NULL,
+  credits     INTEGER NOT NULL DEFAULT 3 CHECK (credits BETWEEN 1 AND 6),   -- SKS
   lecturer_id INTEGER NOT NULL REFERENCES lecturers(id) ON DELETE RESTRICT,
   major_id    INTEGER NOT NULL REFERENCES majors(id)    ON DELETE RESTRICT,
-  day         TEXT    NOT NULL,
-  time        TEXT    NOT NULL,
+  day         TEXT    NOT NULL CHECK (day IN ('Mon','Tue','Wed','Thu','Fri','Sat')),
+  start_time  TEXT    NOT NULL,
+  end_time    TEXT    NOT NULL DEFAULT '',
   room        TEXT    NOT NULL,
   quota       INTEGER NOT NULL CHECK (quota >= 0)
 );
@@ -107,3 +114,7 @@ CREATE INDEX IF NOT EXISTS ix_applications_major  ON applications (major_id);
 CREATE INDEX IF NOT EXISTS ix_applications_status ON applications (status);
 CREATE INDEX IF NOT EXISTS ix_enrollments_sched   ON enrollments (schedule_id, status);
 CREATE INDEX IF NOT EXISTS ix_sessions_user       ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS ix_schedules_major     ON schedules (major_id);
+CREATE INDEX IF NOT EXISTS ix_schedules_day       ON schedules (day, start_time);
+CREATE INDEX IF NOT EXISTS ix_schedules_lecturer  ON schedules (lecturer_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_lecturers_code ON lecturers (code);

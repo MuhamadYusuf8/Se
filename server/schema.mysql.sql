@@ -36,20 +36,32 @@ CREATE TABLE `lecturers` (
   `id`             INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name`           VARCHAR(100) NOT NULL,
   `specialization` VARCHAR(100) NOT NULL DEFAULT '',
-  PRIMARY KEY (`id`)
+  `code`           VARCHAR(20)  DEFAULT NULL,
+  `email`          VARCHAR(200) NOT NULL DEFAULT '',
+  `phone`          VARCHAR(20)  NOT NULL DEFAULT '',
+  `major_id`       INT UNSIGNED DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ux_lecturers_code` (`code`),
+  KEY `ix_lecturers_major` (`major_id`),
+  CONSTRAINT `fk_lecturers_major` FOREIGN KEY (`major_id`) REFERENCES `majors` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `schedules` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `course`      VARCHAR(150) NOT NULL,
-  `lecturer_id` INT UNSIGNED NOT NULL,
-  `major_id`    INT UNSIGNED NOT NULL,
-  `day`         VARCHAR(10)  NOT NULL,
-  `time`        VARCHAR(5)   NOT NULL,
-  `room`        VARCHAR(20)  NOT NULL,
-  `quota`       INT UNSIGNED NOT NULL,
+  `id`          INT UNSIGNED     NOT NULL AUTO_INCREMENT,
+  `course_code` VARCHAR(20)      NOT NULL DEFAULT '',
+  `course`      VARCHAR(150)     NOT NULL,
+  `credits`     TINYINT UNSIGNED NOT NULL DEFAULT 3,
+  `lecturer_id` INT UNSIGNED     NOT NULL,
+  `major_id`    INT UNSIGNED     NOT NULL,
+  `day`         ENUM('Mon','Tue','Wed','Thu','Fri','Sat') NOT NULL,
+  `start_time`  VARCHAR(5)       NOT NULL,
+  `end_time`    VARCHAR(5)       NOT NULL DEFAULT '',
+  `room`        VARCHAR(20)      NOT NULL,
+  `quota`       INT UNSIGNED     NOT NULL,
   PRIMARY KEY (`id`),
   KEY `ix_schedules_major` (`major_id`),
+  KEY `ix_schedules_day` (`day`, `start_time`),
+  KEY `ix_schedules_lecturer` (`lecturer_id`),
   CONSTRAINT `fk_schedules_lecturer` FOREIGN KEY (`lecturer_id`) REFERENCES `lecturers` (`id`),
   CONSTRAINT `fk_schedules_major`    FOREIGN KEY (`major_id`)    REFERENCES `majors` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

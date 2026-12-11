@@ -1,6 +1,6 @@
 // /api/student - everything an applicant can see and do
 const express = require('express');
-const { db, tx, majorSeatsUsed, classSeatsTaken } = require('../db');
+const { db, tx, majorSeatsUsed, classSeatsTaken, studentClashes, studentCredits } = require('../db');
 const config = require('../config');
 const { fail, str, id } = require('../http');
 const { requireRole } = require('../auth');
@@ -43,12 +43,13 @@ router.get('/', (req, res) => {
   if (payment && payment.status === 'approved' && app.major_id) {
     classes = db
       .prepare(
-        `SELECT s.id, s.course, s.day, s.time, s.room, s.quota, l.name AS lecturer,
+        `SELECT s.id, s.course_code, s.course, s.credits, s.day, s.start_time, s.end_time, s.room, s.quota,
+                l.name AS lecturer,
                 (SELECT COUNT(*) FROM enrollments e WHERE e.schedule_id = s.id AND e.status <> 'rejected') AS taken,
                 EXISTS (SELECT 1 FROM enrollments e
                          WHERE e.schedule_id = s.id AND e.user_id = ? AND e.status <> 'rejected') AS mine
            FROM schedules s JOIN lecturers l ON l.id = s.lecturer_id
-          WHERE s.major_id = ? ORDER BY s.id`
+          WHERE s.major_id = ? ORDER BY CASE s.day WHEN 'Mon' THEN 1 WHEN 'Tue' THEN 2 WHEN 'Wed' THEN 3 WHEN 'Thu' THEN 4 WHEN 'Fri' THEN 5 ELSE 6 END, s.start_time`
       )
       .all(uid, app.major_id)
       .map((c) => ({ ...c, mine: !!c.mine }));
@@ -56,9 +57,12 @@ router.get('/', (req, res) => {
 
   const enrollments = db
     .prepare(
-      `SELECT e.id, e.status, e.created_at, s.course
-         FROM enrollments e JOIN schedules s ON s.id = e.schedule_id
-        WHERE e.user_id = ? ORDER BY e.id`
+      `SELECT e.id, e.status, e.created_at, e.schedule_id, s.course_code, s.course, s.credits, s.day,
+              s.start_time, s.end_time, s.room, l.name AS lecturer
+         FROM enrollments e
+         JOIN schedules s ON s.id = e.schedule_id
+         JOIN lecturers l ON l.id = s.lecturer_id
+        WHERE e.user_id = ? ORDER BY CASE s.day WHEN 'Mon' THEN 1 WHEN 'Tue' THEN 2 WHEN 'Wed' THEN 3 WHEN 'Thu' THEN 4 WHEN 'Fri' THEN 5 ELSE 6 END, s.start_time`
     )
     .all(uid);
 
@@ -77,6 +81,7 @@ router.get('/', (req, res) => {
     classes,
     enrollments,
     payMethods: config.PAY_METHODS,
+    maxCredits: config.MAX_CREDITS,
   });
 });
 
@@ -191,16 +196,34 @@ router.post('/enrollments', (req, res) => {
     const app = getApp(req.user.id);
     const p = db.prepare('SELECT status FROM payments WHERE application_id = ?').get(app.id);
     if (!p || p.status !== 'approved') fail(403, 'Please complete your payment first.');
-    const s = db.prepare('SELECT id, major_id, quota FROM schedules WHERE id = ?').get(scheduleId);
+    const s = db.prepare('SELECT id, major_id, quota, credits, day, start_time, end_time FROM schedules WHERE id = ?').get(scheduleId);
     if (!s || s.major_id !== app.major_id) fail(404, 'Class not found for your major.');
     const already = db
       .prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND schedule_id = ? AND status <> 'rejected'")
       .get(req.user.id, scheduleId);
     if (already) fail(409, 'You are already enrolled in this class.');
     if (classSeatsTaken(scheduleId) >= s.quota) fail(409, 'Class is full.');
+    const clash = studentClashes(req.user.id, s.day, s.start_time, s.end_time)[0];
+    if (clash) fail(409, `Time clash with ${clash.course} (${clash.day} ${clash.start_time}-${clash.end_time}).`);
+    const credits = studentCredits(req.user.id);
+    if (credits + s.credits > config.MAX_CREDITS) {
+      fail(409, `This would bring you to ${credits + s.credits} credits (SKS); the maximum is ${config.MAX_CREDITS}.`);
+    }
     db.prepare('INSERT INTO enrollments (user_id, schedule_id) VALUES (?, ?)').run(req.user.id, scheduleId);
   });
   res.status(201).json({ ok: true });
+});
+
+// A student may cancel an enrollment while it is still waiting for admin verification.
+router.delete('/enrollments/:id', (req, res) => {
+  const enrId = id(req.params.id);
+  tx(() => {
+    const e = db.prepare('SELECT status FROM enrollments WHERE id = ? AND user_id = ?').get(enrId, req.user.id);
+    if (!e) fail(404, 'Enrollment not found.');
+    if (e.status !== 'pending') fail(409, 'Only enrollments waiting for verification can be cancelled.');
+    db.prepare('DELETE FROM enrollments WHERE id = ?').run(enrId);
+  });
+  res.json({ ok: true });
 });
 
 module.exports = router;

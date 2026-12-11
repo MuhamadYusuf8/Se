@@ -38,7 +38,13 @@ Railway reads `railway.json` (start command, health check at `/api/health`). Eve
 - Applicant: click Register on the login page.
 
 ## Flow
-Register → Login → Profile → Major → Upload documents → Submit → (Admin) Verify or Request revision → Pay → (Admin) Approve/Reject → Enroll class → (Admin) Verify enrollment.
+Register → Login → Profile → Major → Upload documents → Submit → (Admin) Verify or Request revision → Pay → (Admin) Approve/Reject → Enroll classes → (Admin) Verify enrollment → My Schedule.
+
+Before students can enroll, the admin sets up **Lecturers** and **Schedules** (classes per major, with day, start/end time, room, credits and quota).
+
+Enrollment rules: only classes of the student's major; class not full; no time clash with the student's other classes; at most 24 credits (SKS, change with `MAX_CREDITS`). A student can cancel an enrollment while it is still pending.
+
+Schedule rules: a lecturer cannot teach two classes at the same time, a room cannot hold two classes at the same time, end time after start time. A lecturer with classes, a class with enrolled students, or a major with classes cannot be deleted.
 
 ## Structure
 ```
@@ -53,7 +59,8 @@ server/
   uploads.js         file upload rules (PDF/JPG/PNG, max 5 MB, content check)
   routes/auth.js     /api/auth/*
   routes/student.js  /api/student/*
-  routes/admin.js    /api/admin/*
+  routes/admin.js    /api/admin/* (admissions, payments, enrollments, majors, export)
+  routes/academic.js /api/admin/lecturers, /api/admin/schedules
   routes/documents.js /api/documents/:id (download)
   export.js          database export (SQL dumps, .db copy)
   schema.mysql.sql   MySQL version of the tables, for the export
@@ -96,8 +103,13 @@ The MySQL table definitions are in `server/schema.mysql.sql`.
 | PUT, DELETE | /api/admin/payments/:id | admin | edit invoice / delete invoice (application returns to review) |
 | PUT, DELETE | /api/admin/enrollments/:id | admin | edit class + status / delete enrollment |
 | PUT | /api/admin/majors/:id | admin | edit major (quota not below current applicants) |
+| GET, POST | /api/admin/lecturers | admin | list / add lecturer |
+| PUT, DELETE | /api/admin/lecturers/:id | admin | edit / delete lecturer |
+| GET, POST | /api/admin/schedules | admin | list / add class (clash checks) |
+| PUT, DELETE | /api/admin/schedules/:id | admin | edit / delete class |
+| DELETE | /api/student/enrollments/:id | student | cancel a pending enrollment |
 | GET | /api/admin/database | admin | row count per table |
 | GET | /api/admin/database/export/mysql, sqlite, db | admin | download database export |
 
 ## Not yet included
-Lecturer & schedule management screens, real payment gateway, email notifications, HTTPS setup for deployment.
+Real payment gateway, email notifications, HTTPS setup for deployment.

@@ -34,6 +34,7 @@ module.exports = {
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || (PRODUCTION ? '' : 'admin123'),
 
   MAX_UPLOAD_BYTES: 5 * 1024 * 1024,
+  MAX_CREDITS: Number(process.env.MAX_CREDITS) || 24, // max SKS a student may take
   DOC_TYPES: [
     { type: 'id_card', label: 'ID Card / Passport' },
     { type: 'hs_certificate', label: 'High School Certificate' },

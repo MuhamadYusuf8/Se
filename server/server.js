@@ -35,6 +35,7 @@ api.get('/health', (req, res) => {
 api.use('/auth', require('./routes/auth'));
 api.use('/student', require('./routes/student'));
 api.use('/admin', require('./routes/admin'));
+api.use('/admin', require('./routes/academic'));
 api.use('/documents', require('./routes/documents'));
 api.use((req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 app.use('/api', api);
