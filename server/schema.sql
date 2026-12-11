@@ -54,8 +54,9 @@ CREATE TABLE IF NOT EXISTS schedules (
   quota       INTEGER NOT NULL CHECK (quota >= 0)
 );
 
--- One admission application per applicant
-CREATE TABLE IF NOT EXISTS applications (
+-- One admission per applicant, including the four uploaded documents.
+-- The files themselves are stored in the uploads folder; these columns hold their names.
+CREATE TABLE IF NOT EXISTS admissions (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id    INTEGER NOT NULL UNIQUE REFERENCES students(id) ON DELETE CASCADE,
   code       TEXT    UNIQUE,                          -- e.g. ADM-2026-0001
@@ -66,27 +67,34 @@ CREATE TABLE IF NOT EXISTS applications (
   status     TEXT    NOT NULL DEFAULT 'draft'
              CHECK (status IN ('draft', 'review', 'revision', 'valid')),
   note       TEXT    NOT NULL DEFAULT '',             -- admin's revision reason
+  -- ID Card / Passport
+  id_card_file        TEXT,                       -- file name in the uploads folder (random)
+  id_card_name        TEXT,                       -- original file name from the student
+  id_card_size        INTEGER,                    -- bytes
+  id_card_uploaded_at TEXT,
+  -- High School Certificate
+  hs_certificate_file        TEXT,                       -- file name in the uploads folder (random)
+  hs_certificate_name        TEXT,                       -- original file name from the student
+  hs_certificate_size        INTEGER,                    -- bytes
+  hs_certificate_uploaded_at TEXT,
+  -- Latest Report Card
+  report_card_file        TEXT,                       -- file name in the uploads folder (random)
+  report_card_name        TEXT,                       -- original file name from the student
+  report_card_size        INTEGER,                    -- bytes
+  report_card_uploaded_at TEXT,
+  -- Passport Photo
+  photo_file        TEXT,                       -- file name in the uploads folder (random)
+  photo_name        TEXT,                       -- original file name from the student
+  photo_size        INTEGER,                    -- bytes
+  photo_uploaded_at TEXT,
   created_at TEXT    NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- Uploaded files; the file itself lives in the uploads folder under stored_name
-CREATE TABLE IF NOT EXISTS documents (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
-  doc_type       TEXT    NOT NULL,
-  original_name  TEXT    NOT NULL,
-  stored_name    TEXT    NOT NULL UNIQUE,
-  mime           TEXT    NOT NULL,
-  size           INTEGER NOT NULL,
-  uploaded_at    TEXT    NOT NULL DEFAULT (datetime('now')),
-  UNIQUE (application_id, doc_type)
-);
-
--- One invoice per application, created when admin verifies the documents
+-- One invoice per admission, created when admin verifies the documents
 CREATE TABLE IF NOT EXISTS payments (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  application_id INTEGER NOT NULL UNIQUE REFERENCES applications(id) ON DELETE CASCADE,
+  admission_id   INTEGER NOT NULL UNIQUE REFERENCES admissions(id) ON DELETE CASCADE,
   invoice_no     TEXT    UNIQUE,                       -- e.g. INV-2026-0001
   amount         INTEGER NOT NULL CHECK (amount >= 0),
   method         TEXT    NOT NULL DEFAULT '',
@@ -110,8 +118,8 @@ CREATE TABLE IF NOT EXISTS enrollments (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_enrollments_active
   ON enrollments (user_id, schedule_id) WHERE status <> 'rejected';
 
-CREATE INDEX IF NOT EXISTS ix_applications_major  ON applications (major_id);
-CREATE INDEX IF NOT EXISTS ix_applications_status ON applications (status);
+CREATE INDEX IF NOT EXISTS ix_admissions_major    ON admissions (major_id);
+CREATE INDEX IF NOT EXISTS ix_admissions_status   ON admissions (status);
 CREATE INDEX IF NOT EXISTS ix_enrollments_sched   ON enrollments (schedule_id, status);
 CREATE INDEX IF NOT EXISTS ix_sessions_user       ON sessions (user_id);
 CREATE INDEX IF NOT EXISTS ix_schedules_major     ON schedules (major_id);

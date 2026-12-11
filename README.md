@@ -61,7 +61,7 @@ server/
   routes/student.js  /api/student/*
   routes/admin.js    /api/admin/* (admissions, payments, enrollments, majors, export)
   routes/academic.js /api/admin/lecturers, /api/admin/schedules
-  routes/documents.js /api/documents/:id (download)
+  routes/documents.js /api/documents/:admissionId/:type (download)
   export.js          database export (SQL dumps, .db copy)
   schema.mysql.sql   MySQL version of the tables, for the export
   reset.js           npm run reset-db
@@ -78,7 +78,11 @@ Admin page → **Database** tab → three downloads, each with the full structur
 The MySQL table definitions are in `server/schema.mysql.sql`.
 
 ## Database tables
-`students`, `sessions`, `majors`, `lecturers`, `schedules`, `applications`, `documents`, `payments`, `enrollments` — see `server/schema.sql`.
+`students`, `sessions`, `majors`, `lecturers`, `schedules`, `admissions`, `payments`, `enrollments` — see `server/schema.sql`.
+
+`admissions` also holds the four uploaded documents: for each type (`id_card`, `hs_certificate`, `report_card`, `photo`) the columns `<type>_file` (file name in `uploads/`), `<type>_name` (original name), `<type>_size` and `<type>_uploaded_at`.
+
+Older databases are upgraded automatically on start (users → students, applications → admissions, documents merged into admissions, new lecturer/schedule columns).
 
 ## API
 | Method | Path | Who | Purpose |
@@ -93,7 +97,7 @@ The MySQL table definitions are in `server/schema.mysql.sql`.
 | POST | /api/student/submit | student | send documents for verification |
 | POST | /api/student/pay | student | pay invoice |
 | POST | /api/student/enrollments | student | enroll in a class |
-| GET | /api/documents/:id | owner or admin | download a document |
+| GET | /api/documents/:admissionId/:type | owner or admin | download a document |
 | GET | /api/admin/admissions, payments, enrollments, majors | admin | lists |
 | POST | /api/admin/admissions/:id/verify, /revise | admin | verify (creates invoice) or send back |
 | POST | /api/admin/payments/:id/status | admin | approved / rejected |

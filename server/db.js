@@ -20,7 +20,7 @@ function migrate() {
   db.exec('BEGIN IMMEDIATE');
   try {
     // v2: table "users" renamed to "students". SQLite also updates the foreign keys in
-    // sessions / applications / enrollments that point to it, so no data is lost.
+    // sessions / admissions / enrollments that point to it, so no data is lost.
     if (hasTable('users') && !hasTable('students')) {
       db.exec('ALTER TABLE users RENAME TO students');
       done.push('table "users" renamed to "students"');
@@ -55,6 +55,47 @@ function migrate() {
       }
       if (c.join() !== columns('schedules').join()) done.push('schedules: added course_code, credits, end_time (time -> start_time)');
     }
+    // v4: table "applications" renamed to "admissions"; the "documents" table merged into it
+    // (four sets of columns, one per document type); payments.application_id -> admission_id.
+    if (hasTable('applications') && !hasTable('admissions')) {
+      db.exec('ALTER TABLE applications RENAME TO admissions');
+      db.exec('DROP INDEX IF EXISTS ix_applications_major');
+      db.exec('DROP INDEX IF EXISTS ix_applications_status');
+      done.push('table "applications" renamed to "admissions"');
+    }
+    if (hasTable('admissions')) {
+      const c = columns('admissions');
+      for (const { type } of config.DOC_TYPES) {
+        if (!c.includes(`${type}_file`)) {
+          db.exec(`ALTER TABLE admissions ADD COLUMN ${type}_file TEXT`);
+          db.exec(`ALTER TABLE admissions ADD COLUMN ${type}_name TEXT`);
+          db.exec(`ALTER TABLE admissions ADD COLUMN ${type}_size INTEGER`);
+          db.exec(`ALTER TABLE admissions ADD COLUMN ${type}_uploaded_at TEXT`);
+        }
+      }
+    }
+    if (hasTable('documents')) {
+      const n = db.prepare('SELECT COUNT(*) AS n FROM documents').get().n;
+      for (const { type } of config.DOC_TYPES) {
+        db.prepare(
+          `UPDATE admissions SET
+             ${type}_file = d.stored_name, ${type}_name = d.original_name,
+             ${type}_size = d.size, ${type}_uploaded_at = d.uploaded_at
+           FROM documents d
+           WHERE d.application_id = admissions.id AND d.doc_type = ?`
+        ).run(type);
+      }
+      const moved = config.DOC_TYPES.reduce(
+        (sum, { type }) => sum + db.prepare(`SELECT COUNT(*) AS n FROM admissions WHERE ${type}_file IS NOT NULL`).get().n, 0);
+      if (moved !== n) throw new Error(`Document migration check failed: ${n} documents, ${moved} copied. Nothing was changed.`);
+      db.exec('DROP TABLE documents');
+      done.push(`${n} document(s) moved into "admissions", table "documents" removed`);
+    }
+    if (hasTable('payments') && columns('payments').includes('application_id')) {
+      db.exec('ALTER TABLE payments RENAME COLUMN application_id TO admission_id');
+      done.push('payments.application_id renamed to admission_id');
+    }
+
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -82,11 +123,29 @@ function tx(fn) {
 // Number of applicants who chose a major (optionally not counting one user).
 function majorSeatsUsed(majorId, exceptUserId = 0) {
   return db
-    .prepare('SELECT COUNT(*) AS n FROM applications WHERE major_id = ? AND user_id <> ?')
+    .prepare('SELECT COUNT(*) AS n FROM admissions WHERE major_id = ? AND user_id <> ?')
     .get(majorId, exceptUserId).n;
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// The four documents stored in an admissions row, as a list for the API.
+function admissionDocs(row) {
+  return config.DOC_TYPES.map((t) => ({
+    ...t,
+    file: row[`${t.type}_file`]
+      ? {
+          name: row[`${t.type}_name`],
+          size: row[`${t.type}_size`],
+          uploaded_at: row[`${t.type}_uploaded_at`],
+          url: `/api/documents/${row.id}/${t.type}`,
+        }
+      : null,
+  }));
+}
+
+// Stored file names of all documents of an admissions row (to delete them from disk).
+const admissionFiles = (row) => config.DOC_TYPES.map((t) => row[`${t.type}_file`]).filter(Boolean);
 
 // Active (pending or confirmed) classes of a student that overlap the given day/time.
 function studentClashes(userId, day, start, end, exceptEnrollmentId = 0) {
@@ -178,4 +237,4 @@ function seed() {
 seed();
 db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 
-module.exports = { db, tx, majorSeatsUsed, classSeatsTaken, studentClashes, studentCredits, DAYS };
+module.exports = { db, tx, majorSeatsUsed, classSeatsTaken, studentClashes, studentCredits, DAYS, admissionDocs, admissionFiles };

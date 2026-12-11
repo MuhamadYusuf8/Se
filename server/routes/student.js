@@ -1,6 +1,6 @@
 // /api/student - everything an applicant can see and do
 const express = require('express');
-const { db, tx, majorSeatsUsed, classSeatsTaken, studentClashes, studentCredits } = require('../db');
+const { db, tx, majorSeatsUsed, classSeatsTaken, studentClashes, studentCredits, admissionDocs } = require('../db');
 const config = require('../config');
 const { fail, str, id } = require('../http');
 const { requireRole } = require('../auth');
@@ -13,13 +13,9 @@ const PHONE_RE = /^[0-9+\-\s()]{6,20}$/;
 const editable = (app) => app.status === 'draft' || app.status === 'revision';
 
 function getApp(userId) {
-  const app = db.prepare('SELECT * FROM applications WHERE user_id = ?').get(userId);
+  const app = db.prepare('SELECT * FROM admissions WHERE user_id = ?').get(userId);
   if (!app) fail(404, 'Application not found.');
   return app;
-}
-
-function touch(appId) {
-  db.prepare("UPDATE applications SET updated_at = datetime('now') WHERE id = ?").run(appId);
 }
 
 // Full state for the applicant dashboard in one call
@@ -27,14 +23,13 @@ router.get('/', (req, res) => {
   const uid = req.user.id;
   const app = getApp(uid);
 
-  const docs = db.prepare('SELECT id, doc_type, original_name, size FROM documents WHERE application_id = ?').all(app.id);
   const payment = db
-    .prepare('SELECT invoice_no, amount, method, status, paid_at FROM payments WHERE application_id = ?')
+    .prepare('SELECT invoice_no, amount, method, status, paid_at FROM payments WHERE admission_id = ?')
     .get(app.id) || null;
   const majors = db
     .prepare(
       `SELECT m.id, m.code, m.name, m.faculty, m.quota, m.fee,
-              (SELECT COUNT(*) FROM applications a WHERE a.major_id = m.id AND a.user_id <> ?) AS used
+              (SELECT COUNT(*) FROM admissions a WHERE a.major_id = m.id AND a.user_id <> ?) AS used
          FROM majors m ORDER BY m.id`
     )
     .all(uid);
@@ -72,10 +67,7 @@ router.get('/', (req, res) => {
       code: app.code, batch: app.batch, phone: app.phone, address: app.address,
       major_id: app.major_id, status: app.status, note: app.note,
     },
-    documents: config.DOC_TYPES.map((t) => {
-      const d = docs.find((x) => x.doc_type === t.type);
-      return { ...t, file: d ? { id: d.id, name: d.original_name, size: d.size } : null };
-    }),
+    documents: admissionDocs(app),
     majors,
     payment,
     classes,
@@ -96,7 +88,7 @@ router.put('/profile', (req, res) => {
   const app = getApp(req.user.id);
   tx(() => {
     db.prepare('UPDATE students SET name = ? WHERE id = ?').run(name, req.user.id);
-    db.prepare("UPDATE applications SET phone = ?, address = ?, updated_at = datetime('now') WHERE id = ?")
+    db.prepare("UPDATE admissions SET phone = ?, address = ?, updated_at = datetime('now') WHERE id = ?")
       .run(phone, address, app.id);
   });
   res.json({ ok: true });
@@ -112,7 +104,7 @@ router.put('/major', (req, res) => {
     if (app.major_id !== majorId && majorSeatsUsed(majorId, req.user.id) >= major.quota) {
       fail(409, 'This major is full.');
     }
-    db.prepare("UPDATE applications SET major_id = ?, updated_at = datetime('now') WHERE id = ?").run(majorId, app.id);
+    db.prepare("UPDATE admissions SET major_id = ?, updated_at = datetime('now') WHERE id = ?").run(majorId, app.id);
   });
   res.json({ ok: true });
 });
@@ -137,23 +129,14 @@ router.post('/documents/:type', checkUploadAllowed, upload.single('file'), (req,
     tx(() => {
       const app = getApp(req.user.id);
       if (!editable(app)) fail(409, 'Documents can no longer be changed.');
-      const old = db
-        .prepare('SELECT id, stored_name FROM documents WHERE application_id = ? AND doc_type = ?')
-        .get(app.id, req.params.type);
-      const originalName = file.originalname.slice(0, 200);
-      if (old) {
-        oldFile = old.stored_name;
-        db.prepare(
-          `UPDATE documents SET original_name = ?, stored_name = ?, mime = ?, size = ?, uploaded_at = datetime('now')
-            WHERE id = ?`
-        ).run(originalName, file.filename, file.mimetype, file.size, old.id);
-      } else {
-        db.prepare(
-          `INSERT INTO documents (application_id, doc_type, original_name, stored_name, mime, size)
-           VALUES (?, ?, ?, ?, ?, ?)`
-        ).run(app.id, req.params.type, originalName, file.filename, file.mimetype, file.size);
-      }
-      touch(app.id);
+      // type comes from the fixed DOC_TYPES list (checked above), so it is safe in the column name
+      const t = req.params.type;
+      oldFile = app[`${t}_file`];
+      db.prepare(
+        `UPDATE admissions SET ${t}_file = ?, ${t}_name = ?, ${t}_size = ?, ${t}_uploaded_at = datetime('now'),
+                updated_at = datetime('now')
+          WHERE id = ?`
+      ).run(file.filename, file.originalname.slice(0, 200), file.size, app.id);
     });
   } catch (err) {
     removeFile(file.filename);
@@ -169,9 +152,8 @@ router.post('/submit', (req, res) => {
     if (!editable(app)) fail(409, 'Your documents have already been submitted.');
     if (!app.phone || !app.address) fail(400, 'Please complete your phone and address first.');
     if (!app.major_id) fail(400, 'Please select a major first.');
-    const n = db.prepare('SELECT COUNT(DISTINCT doc_type) AS n FROM documents WHERE application_id = ?').get(app.id).n;
-    if (n < config.DOC_TYPES.length) fail(400, 'Please upload all documents first.');
-    db.prepare("UPDATE applications SET status = 'review', note = '', updated_at = datetime('now') WHERE id = ?")
+    if (config.DOC_TYPES.some((t) => !app[`${t.type}_file`])) fail(400, 'Please upload all documents first.');
+    db.prepare("UPDATE admissions SET status = 'review', note = '', updated_at = datetime('now') WHERE id = ?")
       .run(app.id);
   });
   res.json({ ok: true });
@@ -182,7 +164,7 @@ router.post('/pay', (req, res) => {
   if (!config.PAY_METHODS.includes(method)) fail(400, 'Please choose a valid payment method.');
   tx(() => {
     const app = getApp(req.user.id);
-    const p = db.prepare('SELECT id, status FROM payments WHERE application_id = ?').get(app.id);
+    const p = db.prepare('SELECT id, status FROM payments WHERE admission_id = ?').get(app.id);
     if (!p) fail(409, 'Your invoice is not available yet.');
     if (p.status !== 'pending' && p.status !== 'rejected') fail(409, 'This invoice has already been paid.');
     db.prepare("UPDATE payments SET method = ?, status = 'paid', paid_at = date('now') WHERE id = ?").run(method, p.id);
@@ -194,7 +176,7 @@ router.post('/enrollments', (req, res) => {
   const scheduleId = id((req.body || {}).scheduleId);
   tx(() => {
     const app = getApp(req.user.id);
-    const p = db.prepare('SELECT status FROM payments WHERE application_id = ?').get(app.id);
+    const p = db.prepare('SELECT status FROM payments WHERE admission_id = ?').get(app.id);
     if (!p || p.status !== 'approved') fail(403, 'Please complete your payment first.');
     const s = db.prepare('SELECT id, major_id, quota, credits, day, start_time, end_time FROM schedules WHERE id = ?').get(scheduleId);
     if (!s || s.major_id !== app.major_id) fail(404, 'Class not found for your major.');

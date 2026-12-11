@@ -28,9 +28,9 @@ router.post('/register', (req, res) => {
       .prepare("INSERT INTO students (email, password_hash, role, name) VALUES (?, ?, 'student', ?)")
       .run(email, passwordHash, name);
     const app = db
-      .prepare('INSERT INTO applications (user_id, batch) VALUES (?, ?)')
+      .prepare('INSERT INTO admissions (user_id, batch) VALUES (?, ?)')
       .run(user.lastInsertRowid, config.BATCH);
-    db.prepare("UPDATE applications SET code = printf('ADM-%s-%04d', batch, id) WHERE id = ?")
+    db.prepare("UPDATE admissions SET code = printf('ADM-%s-%04d', batch, id) WHERE id = ?")
       .run(app.lastInsertRowid);
   });
 

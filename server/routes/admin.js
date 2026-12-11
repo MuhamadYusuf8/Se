@@ -1,6 +1,6 @@
 // /api/admin - verification, payments, enrollments and majors
 const express = require('express');
-const { db, tx, majorSeatsUsed, studentClashes } = require('../db');
+const { db, tx, majorSeatsUsed, studentClashes, admissionDocs, admissionFiles } = require('../db');
 const config = require('../config');
 const { fail, str, id, EMAIL_RE } = require('../http');
 const { requireRole } = require('../auth');
@@ -9,7 +9,6 @@ const { removeFile } = require('../uploads');
 const router = express.Router();
 router.use(requireRole('admin'));
 
-const labelOf = (type) => (config.DOC_TYPES.find((t) => t.type === type) || { label: type }).label;
 const PHONE_RE = /^[0-9+\-\s()]{6,20}$/;
 const APP_STATUSES = ['draft', 'review', 'revision', 'valid'];
 const PAY_STATUSES = ['pending', 'paid', 'approved', 'rejected'];
@@ -27,10 +26,10 @@ function int(value, field, min = 0, max = 1e12) {
 
 // Creates the invoice for an application (amount = its major's fee) unless one exists. Call inside tx().
 function createInvoiceIfMissing(appId) {
-  if (db.prepare('SELECT 1 FROM payments WHERE application_id = ?').get(appId)) return;
-  const app = db.prepare('SELECT m.fee FROM applications a LEFT JOIN majors m ON m.id = a.major_id WHERE a.id = ?').get(appId);
+  if (db.prepare('SELECT 1 FROM payments WHERE admission_id = ?').get(appId)) return;
+  const app = db.prepare('SELECT m.fee FROM admissions a LEFT JOIN majors m ON m.id = a.major_id WHERE a.id = ?').get(appId);
   const p = db
-    .prepare('INSERT INTO payments (application_id, amount) VALUES (?, ?)')
+    .prepare('INSERT INTO payments (admission_id, amount) VALUES (?, ?)')
     .run(appId, app && app.fee > 0 ? app.fee : config.DEFAULT_FEE);
   db.prepare("UPDATE payments SET invoice_no = printf('INV-%s-%04d', ?, id) WHERE id = ?").run(config.BATCH, p.lastInsertRowid);
 }
@@ -39,25 +38,24 @@ function createInvoiceIfMissing(appId) {
 router.get('/admissions', (req, res) => {
   const rows = db
     .prepare(
-      `SELECT a.id, a.code, a.status, a.note, a.phone, a.address, a.created_at,
-              a.major_id, u.name, u.email, m.name AS major
-         FROM applications a
+      `SELECT a.*, u.name, u.email, m.name AS major
+         FROM admissions a
          JOIN students u ON u.id = a.user_id
          LEFT JOIN majors m ON m.id = a.major_id
         ORDER BY a.id DESC`
     )
     .all();
-  const docs = db.prepare('SELECT id, application_id, doc_type, original_name FROM documents').all();
   const count = (s) => rows.filter((r) => r.status === s).length;
 
   res.json({
     majors: db.prepare('SELECT id, name FROM majors ORDER BY name').all(),
     stats: { total: rows.length, review: count('review'), revision: count('revision'), valid: count('valid') },
     rows: rows.map((r) => ({
-      ...r,
-      docs: docs
-        .filter((d) => d.application_id === r.id)
-        .map((d) => ({ id: d.id, label: labelOf(d.doc_type), name: d.original_name })),
+      id: r.id, code: r.code, status: r.status, note: r.note, phone: r.phone, address: r.address,
+      created_at: r.created_at, major_id: r.major_id, name: r.name, email: r.email, major: r.major,
+      docs: admissionDocs(r)
+        .filter((d) => d.file)
+        .map((d) => ({ label: d.label, name: d.file.name, url: d.file.url })),
     })),
   });
 });
@@ -65,10 +63,10 @@ router.get('/admissions', (req, res) => {
 router.post('/admissions/:id/verify', (req, res) => {
   const appId = id(req.params.id);
   tx(() => {
-    const app = db.prepare('SELECT status FROM applications WHERE id = ?').get(appId);
+    const app = db.prepare('SELECT status FROM admissions WHERE id = ?').get(appId);
     if (!app) fail(404, 'Application not found.');
     if (app.status !== 'review') fail(409, 'Only applications waiting for verification can be verified.');
-    db.prepare("UPDATE applications SET status = 'valid', note = '', updated_at = datetime('now') WHERE id = ?").run(appId);
+    db.prepare("UPDATE admissions SET status = 'valid', note = '', updated_at = datetime('now') WHERE id = ?").run(appId);
     createInvoiceIfMissing(appId);
   });
   res.json({ ok: true });
@@ -79,10 +77,10 @@ router.post('/admissions/:id/revise', (req, res) => {
   const note = str((req.body || {}).note, 500, 'Reason');
   if (!note) fail(400, 'Please write the reason for revision.');
   tx(() => {
-    const app = db.prepare('SELECT status FROM applications WHERE id = ?').get(appId);
+    const app = db.prepare('SELECT status FROM admissions WHERE id = ?').get(appId);
     if (!app) fail(404, 'Application not found.');
     if (app.status !== 'review') fail(409, 'Only applications waiting for verification can be sent back.');
-    db.prepare("UPDATE applications SET status = 'revision', note = ?, updated_at = datetime('now') WHERE id = ?")
+    db.prepare("UPDATE admissions SET status = 'revision', note = ?, updated_at = datetime('now') WHERE id = ?")
       .run(note, appId);
   });
   res.json({ ok: true });
@@ -105,7 +103,7 @@ router.put('/admissions/:id', (req, res) => {
   if (!APP_STATUSES.includes(status)) fail(400, 'Unknown status.');
 
   tx(() => {
-    const app = db.prepare('SELECT user_id, major_id FROM applications WHERE id = ?').get(appId);
+    const app = db.prepare('SELECT user_id, major_id FROM admissions WHERE id = ?').get(appId);
     if (!app) fail(404, 'Application not found.');
     if (db.prepare('SELECT 1 FROM students WHERE email = ? AND id <> ?').get(email, app.user_id)) {
       fail(409, 'This email is already used by another account.');
@@ -118,7 +116,7 @@ router.put('/admissions/:id', (req, res) => {
     if (status === 'valid' && majorId === null) fail(400, 'A verified application needs a major.');
     db.prepare('UPDATE students SET name = ?, email = ? WHERE id = ?').run(name, email, app.user_id);
     db.prepare(
-      `UPDATE applications SET phone = ?, address = ?, major_id = ?, status = ?, note = ?, updated_at = datetime('now')
+      `UPDATE admissions SET phone = ?, address = ?, major_id = ?, status = ?, note = ?, updated_at = datetime('now')
         WHERE id = ?`
     ).run(phone, address, majorId, status, note, appId);
     if (status === 'valid') createInvoiceIfMissing(appId);
@@ -126,17 +124,17 @@ router.put('/admissions/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Deletes the applicant completely: account, application, documents (and files), payment, enrollments
+// Deletes the applicant completely: account, admission (with document files), payment, enrollments
 router.delete('/admissions/:id', (req, res) => {
   const appId = id(req.params.id);
   let files = [];
   tx(() => {
     const app = db
-      .prepare("SELECT a.user_id FROM applications a JOIN students u ON u.id = a.user_id WHERE a.id = ? AND u.role = 'student'")
+      .prepare("SELECT a.user_id FROM admissions a JOIN students u ON u.id = a.user_id WHERE a.id = ? AND u.role = 'student'")
       .get(appId);
     if (!app) fail(404, 'Application not found.');
-    files = db.prepare('SELECT stored_name FROM documents WHERE application_id = ?').all(appId).map((d) => d.stored_name);
-    // ON DELETE CASCADE removes application, documents, payment, enrollments and sessions
+    files = admissionFiles(db.prepare('SELECT * FROM admissions WHERE id = ?').get(appId));
+    // ON DELETE CASCADE removes the admission, its payment, enrollments and sessions
     db.prepare('DELETE FROM students WHERE id = ?').run(app.user_id);
   });
   files.forEach(removeFile);
@@ -147,9 +145,9 @@ router.delete('/admissions/:id', (req, res) => {
 router.get('/payments', (req, res) => {
   const rows = db
     .prepare(
-      `SELECT p.id, p.invoice_no, p.amount, p.method, p.status, p.paid_at, p.application_id, u.name, a.code
+      `SELECT p.id, p.invoice_no, p.amount, p.method, p.status, p.paid_at, p.admission_id, u.name, a.code
          FROM payments p
-         JOIN applications a ON a.id = p.application_id
+         JOIN admissions a ON a.id = p.admission_id
          JOIN students u ON u.id = a.user_id
         ORDER BY p.id DESC`
     )
@@ -193,11 +191,11 @@ router.put('/payments/:id', (req, res) => {
 router.delete('/payments/:id', (req, res) => {
   const payId = id(req.params.id);
   tx(() => {
-    const p = db.prepare('SELECT application_id FROM payments WHERE id = ?').get(payId);
+    const p = db.prepare('SELECT admission_id FROM payments WHERE id = ?').get(payId);
     if (!p) fail(404, 'Payment not found.');
     db.prepare('DELETE FROM payments WHERE id = ?').run(payId);
-    db.prepare("UPDATE applications SET status = 'review', updated_at = datetime('now') WHERE id = ? AND status = 'valid'")
-      .run(p.application_id);
+    db.prepare("UPDATE admissions SET status = 'review', updated_at = datetime('now') WHERE id = ? AND status = 'valid'")
+      .run(p.admission_id);
   });
   res.json({ ok: true });
 });
@@ -210,7 +208,7 @@ router.get('/enrollments', (req, res) => {
          FROM enrollments e
          JOIN students u ON u.id = e.user_id
          JOIN schedules s ON s.id = e.schedule_id
-         LEFT JOIN applications a ON a.user_id = e.user_id
+         LEFT JOIN admissions a ON a.user_id = e.user_id
         ORDER BY e.id DESC`
     )
     .all();
@@ -246,7 +244,7 @@ router.put('/enrollments/:id', (req, res) => {
   if (!ENR_STATUSES.includes(status)) fail(400, 'Unknown status.');
   tx(() => {
     const e = db
-      .prepare('SELECT e.user_id, a.major_id FROM enrollments e LEFT JOIN applications a ON a.user_id = e.user_id WHERE e.id = ?')
+      .prepare('SELECT e.user_id, a.major_id FROM enrollments e LEFT JOIN admissions a ON a.user_id = e.user_id WHERE e.id = ?')
       .get(enrId);
     if (!e) fail(404, 'Enrollment not found.');
     const s = db.prepare('SELECT major_id, quota, day, start_time, end_time FROM schedules WHERE id = ?').get(scheduleId);
@@ -281,7 +279,7 @@ router.get('/majors', (req, res) => {
   const rows = db
     .prepare(
       `SELECT m.id, m.code, m.name, m.faculty, m.quota, m.fee,
-              (SELECT COUNT(*) FROM applications a WHERE a.major_id = m.id) AS used,
+              (SELECT COUNT(*) FROM admissions a WHERE a.major_id = m.id) AS used,
               (SELECT COUNT(*) FROM schedules s WHERE s.major_id = m.id) AS classes
          FROM majors m ORDER BY m.id`
     )

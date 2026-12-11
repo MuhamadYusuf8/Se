@@ -34,7 +34,7 @@ function vDocs(a){const ed=editable();
  (a.status=='revision'?`<div class="al er"><b>Revision requested:</b> ${esc(a.note)||'Please upload clearer documents.'}</div>`:'')+
  (a.status=='review'?'<div class="al wt">Your documents are being verified by admin.</div>':'')+
  (a.status=='valid'?'<div class="al ok">All documents are valid. An invoice has been generated in Payment.</div>':'')+
- S.documents.map(d=>`<div class="row"><div><b>${esc(d.label)}</b><div class="mu" style="font-size:13px">${d.file?`<a href="/api/documents/${d.file.id}">${esc(d.file.name)}</a>`:'PDF, JPG or PNG, max 5 MB'}</div></div>${ed?`<input type="file" accept=".pdf,.jpg,.jpeg,.png" style="width:auto;height:auto;border:0" aria-label="Upload ${esc(d.label)}" onchange="up('${d.type}',this)">`:tag(!d.file?'pending':a.status)}</div>`).join('')+
+ S.documents.map(d=>`<div class="row"><div><b>${esc(d.label)}</b><div class="mu" style="font-size:13px">${d.file?`<a href="${esc(d.file.url)}">${esc(d.file.name)}</a>`:'PDF, JPG or PNG, max 5 MB'}</div></div>${ed?`<input type="file" accept=".pdf,.jpg,.jpeg,.png" style="width:auto;height:auto;border:0" aria-label="Upload ${esc(d.label)}" onchange="up('${d.type}',this)">`:tag(!d.file?'pending':a.status)}</div>`).join('')+
  (ed?`<div><button class="b p" onclick="submitDocs()">Submit for verification</button></div>`:'')+'</div>'}
 const up=act(async(type,el)=>{const f=el.files[0];if(!f)return;
  if(f.size>5*1024*1024){el.value='';return alert('Max 5 MB')}
