@@ -18,14 +18,14 @@ router.post('/register', (req, res) => {
   if (!EMAIL_RE.test(email)) fail(400, 'Please enter a valid email address.');
   if (password.length < 6) fail(400, 'Password must be at least 6 characters.');
   if (password.length > 200) fail(400, 'Password is too long.');
-  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+  if (db.prepare('SELECT 1 FROM students WHERE email = ?').get(email)) {
     fail(409, 'Email already registered. Please login.');
   }
 
   const passwordHash = hashPassword(password);
   tx(() => {
     const user = db
-      .prepare("INSERT INTO users (email, password_hash, role, name) VALUES (?, ?, 'student', ?)")
+      .prepare("INSERT INTO students (email, password_hash, role, name) VALUES (?, ?, 'student', ?)")
       .run(email, passwordHash, name);
     const app = db
       .prepare('INSERT INTO applications (user_id, batch) VALUES (?, ?)')
@@ -46,7 +46,7 @@ router.post('/login', (req, res) => {
   const key = `${req.ip}|${email}`;
   if (loginBlocked(key)) fail(429, 'Too many failed attempts. Please try again in 15 minutes.');
 
-  const user = db.prepare('SELECT id, email, name, role, password_hash FROM users WHERE email = ?').get(email);
+  const user = db.prepare('SELECT id, email, name, role, password_hash FROM students WHERE email = ?').get(email);
   const ok = verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
   if (!user || !ok) {
     recordFailure(key);

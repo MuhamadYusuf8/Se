@@ -1,7 +1,7 @@
 -- MySQL / MariaDB version of server/schema.sql, used for the "MySQL (phpMyAdmin)" export.
 -- Same tables and column names as the SQLite database, so the exported data imports as-is.
 
-CREATE TABLE `users` (
+CREATE TABLE `students` (
   `id`            INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `email`         VARCHAR(200) NOT NULL,
   `password_hash` VARCHAR(255) NOT NULL,
@@ -9,7 +9,7 @@ CREATE TABLE `users` (
   `name`          VARCHAR(100) NOT NULL,
   `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `ux_users_email` (`email`)
+  UNIQUE KEY `ux_students_email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `sessions` (
@@ -18,7 +18,7 @@ CREATE TABLE `sessions` (
   `expires_at` BIGINT       NOT NULL,
   PRIMARY KEY (`token`),
   KEY `ix_sessions_user` (`user_id`),
-  CONSTRAINT `fk_sessions_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+  CONSTRAINT `fk_sessions_user` FOREIGN KEY (`user_id`) REFERENCES `students` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `majors` (
@@ -71,7 +71,7 @@ CREATE TABLE `applications` (
   UNIQUE KEY `ux_applications_code` (`code`),
   KEY `ix_applications_major` (`major_id`),
   KEY `ix_applications_status` (`status`),
-  CONSTRAINT `fk_applications_user`  FOREIGN KEY (`user_id`)  REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_applications_user`  FOREIGN KEY (`user_id`)  REFERENCES `students` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_applications_major` FOREIGN KEY (`major_id`) REFERENCES `majors` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -116,6 +116,6 @@ CREATE TABLE `enrollments` (
   PRIMARY KEY (`id`),
   KEY `ix_enrollments_user` (`user_id`),
   KEY `ix_enrollments_sched` (`schedule_id`, `status`),
-  CONSTRAINT `fk_enrollments_user`     FOREIGN KEY (`user_id`)     REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_enrollments_user`     FOREIGN KEY (`user_id`)     REFERENCES `students` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_enrollments_schedule` FOREIGN KEY (`schedule_id`) REFERENCES `schedules` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

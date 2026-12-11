@@ -30,7 +30,7 @@ function loadUser(req, res, next) {
     const row = db
       .prepare(
         `SELECT u.id, u.email, u.name, u.role, s.expires_at
-           FROM sessions s JOIN users u ON u.id = s.user_id
+           FROM sessions s JOIN students u ON u.id = s.user_id
           WHERE s.token = ?`
       )
       .get(key);

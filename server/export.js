@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { db } = require('./db');
 
 // Parents before children, so the INSERTs respect the foreign keys.
-const TABLES = ['users', 'majors', 'lecturers', 'schedules', 'applications', 'documents', 'payments', 'enrollments', 'sessions'];
+const TABLES = ['students', 'majors', 'lecturers', 'schedules', 'applications', 'documents', 'payments', 'enrollments', 'sessions'];
 // Exported as structure only: login sessions are secrets and useless elsewhere.
 const STRUCTURE_ONLY = new Set(['sessions']);
 

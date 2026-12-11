@@ -42,7 +42,7 @@ router.get('/admissions', (req, res) => {
       `SELECT a.id, a.code, a.status, a.note, a.phone, a.address, a.created_at,
               a.major_id, u.name, u.email, m.name AS major
          FROM applications a
-         JOIN users u ON u.id = a.user_id
+         JOIN students u ON u.id = a.user_id
          LEFT JOIN majors m ON m.id = a.major_id
         ORDER BY a.id DESC`
     )
@@ -107,7 +107,7 @@ router.put('/admissions/:id', (req, res) => {
   tx(() => {
     const app = db.prepare('SELECT user_id, major_id FROM applications WHERE id = ?').get(appId);
     if (!app) fail(404, 'Application not found.');
-    if (db.prepare('SELECT 1 FROM users WHERE email = ? AND id <> ?').get(email, app.user_id)) {
+    if (db.prepare('SELECT 1 FROM students WHERE email = ? AND id <> ?').get(email, app.user_id)) {
       fail(409, 'This email is already used by another account.');
     }
     if (majorId !== null && majorId !== app.major_id) {
@@ -116,7 +116,7 @@ router.put('/admissions/:id', (req, res) => {
       if (majorSeatsUsed(majorId, app.user_id) >= major.quota) fail(409, 'That major is full.');
     }
     if (status === 'valid' && majorId === null) fail(400, 'A verified application needs a major.');
-    db.prepare('UPDATE users SET name = ?, email = ? WHERE id = ?').run(name, email, app.user_id);
+    db.prepare('UPDATE students SET name = ?, email = ? WHERE id = ?').run(name, email, app.user_id);
     db.prepare(
       `UPDATE applications SET phone = ?, address = ?, major_id = ?, status = ?, note = ?, updated_at = datetime('now')
         WHERE id = ?`
@@ -132,12 +132,12 @@ router.delete('/admissions/:id', (req, res) => {
   let files = [];
   tx(() => {
     const app = db
-      .prepare("SELECT a.user_id FROM applications a JOIN users u ON u.id = a.user_id WHERE a.id = ? AND u.role = 'student'")
+      .prepare("SELECT a.user_id FROM applications a JOIN students u ON u.id = a.user_id WHERE a.id = ? AND u.role = 'student'")
       .get(appId);
     if (!app) fail(404, 'Application not found.');
     files = db.prepare('SELECT stored_name FROM documents WHERE application_id = ?').all(appId).map((d) => d.stored_name);
     // ON DELETE CASCADE removes application, documents, payment, enrollments and sessions
-    db.prepare('DELETE FROM users WHERE id = ?').run(app.user_id);
+    db.prepare('DELETE FROM students WHERE id = ?').run(app.user_id);
   });
   files.forEach(removeFile);
   res.json({ ok: true });
@@ -150,7 +150,7 @@ router.get('/payments', (req, res) => {
       `SELECT p.id, p.invoice_no, p.amount, p.method, p.status, p.paid_at, p.application_id, u.name, a.code
          FROM payments p
          JOIN applications a ON a.id = p.application_id
-         JOIN users u ON u.id = a.user_id
+         JOIN students u ON u.id = a.user_id
         ORDER BY p.id DESC`
     )
     .all();
@@ -208,7 +208,7 @@ router.get('/enrollments', (req, res) => {
     .prepare(
       `SELECT e.id, e.status, e.created_at, e.schedule_id, u.name, s.course, a.major_id
          FROM enrollments e
-         JOIN users u ON u.id = e.user_id
+         JOIN students u ON u.id = e.user_id
          JOIN schedules s ON s.id = e.schedule_id
          LEFT JOIN applications a ON a.user_id = e.user_id
         ORDER BY e.id DESC`

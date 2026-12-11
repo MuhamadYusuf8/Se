@@ -71,7 +71,7 @@ Admin page → **Database** tab → three downloads, each with the full structur
 The MySQL table definitions are in `server/schema.mysql.sql`.
 
 ## Database tables
-`users`, `sessions`, `majors`, `lecturers`, `schedules`, `applications`, `documents`, `payments`, `enrollments` — see `server/schema.sql`.
+`students`, `sessions`, `majors`, `lecturers`, `schedules`, `applications`, `documents`, `payments`, `enrollments` — see `server/schema.sql`.
 
 ## API
 | Method | Path | Who | Purpose |

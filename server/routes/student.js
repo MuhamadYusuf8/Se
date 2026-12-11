@@ -90,7 +90,7 @@ router.put('/profile', (req, res) => {
 
   const app = getApp(req.user.id);
   tx(() => {
-    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, req.user.id);
+    db.prepare('UPDATE students SET name = ? WHERE id = ?').run(name, req.user.id);
     db.prepare("UPDATE applications SET phone = ?, address = ?, updated_at = datetime('now') WHERE id = ?")
       .run(phone, address, app.id);
   });

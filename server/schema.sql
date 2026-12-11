@@ -3,8 +3,8 @@
 
 PRAGMA foreign_keys = ON;
 
--- Login accounts (applicants and admins)
-CREATE TABLE IF NOT EXISTS users (
+-- Login accounts: applicants (role student) and the admin account (role admin)
+CREATE TABLE IF NOT EXISTS students (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   email         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT    NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
 -- Logged-in sessions; token is stored as a SHA-256 hash
 CREATE TABLE IF NOT EXISTS sessions (
   token      TEXT    PRIMARY KEY,
-  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id    INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
   expires_at INTEGER NOT NULL            -- unix time in milliseconds
 );
 
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 -- One admission application per applicant
 CREATE TABLE IF NOT EXISTS applications (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id    INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  user_id    INTEGER NOT NULL UNIQUE REFERENCES students(id) ON DELETE CASCADE,
   code       TEXT    UNIQUE,                          -- e.g. ADM-2026-0001
   batch      TEXT    NOT NULL,
   phone      TEXT    NOT NULL DEFAULT '',
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS payments (
 -- Class registrations. A seat counts as taken while status is pending or confirmed.
 CREATE TABLE IF NOT EXISTS enrollments (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id     INTEGER NOT NULL REFERENCES users(id)     ON DELETE CASCADE,
+  user_id     INTEGER NOT NULL REFERENCES students(id)     ON DELETE CASCADE,
   schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE RESTRICT,
   status      TEXT    NOT NULL DEFAULT 'pending'
               CHECK (status IN ('pending', 'confirmed', 'rejected')),

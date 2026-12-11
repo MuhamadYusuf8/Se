@@ -9,6 +9,28 @@ fs.mkdirSync(path.dirname(config.DB_FILE), { recursive: true });
 
 const db = new DatabaseSync(config.DB_FILE);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+// Migrations for databases created by older versions. Must run before schema.sql,
+// otherwise CREATE TABLE IF NOT EXISTS would add new empty tables next to the old ones.
+function migrate() {
+  const hasTable = (name) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+
+  // v2: table "users" renamed to "students". SQLite also updates the foreign keys in
+  // sessions / applications / enrollments that point to it, so no data is lost.
+  if (hasTable('users') && !hasTable('students')) {
+    db.exec('PRAGMA legacy_alter_table = OFF;');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec('ALTER TABLE users RENAME TO students');
+      db.exec('COMMIT');
+      console.log('Database migrated: table "users" renamed to "students".');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+}
+migrate();
+
 db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
 
 // Runs fn inside a transaction: everything is saved, or nothing is.
@@ -40,7 +62,7 @@ function classSeatsTaken(scheduleId) {
 
 function seed() {
   tx(() => {
-    const hasAdmin = db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get();
+    const hasAdmin = db.prepare("SELECT 1 FROM students WHERE role = 'admin'").get();
     if (!hasAdmin) {
       if (config.ADMIN_PASSWORD.length < 8 && config.PRODUCTION) {
         throw new Error(
@@ -48,7 +70,7 @@ function seed() {
           'It is used to create the admin account.'
         );
       }
-      db.prepare("INSERT INTO users (email, password_hash, role, name) VALUES (?, ?, 'admin', 'Admin')")
+      db.prepare("INSERT INTO students (email, password_hash, role, name) VALUES (?, ?, 'admin', 'Admin')")
         .run(config.ADMIN_EMAIL, hashPassword(config.ADMIN_PASSWORD));
     }
 
